@@ -56,6 +56,7 @@ before, so a first read works front-to-back; later it doubles as a reference.
 - [5.4 Role specs on mounts](part-5-auth-and-access-control/5.4-role-specs-on-mounts.md) (read/write/delete/invoke, path-scoped grants, per-spec access)
 - [5.5 CORS, trusted vs. allowed origins, and the CSRF guard](part-5-auth-and-access-control/5.5-cors-and-csrf.md)
 - [5.6 API keys](part-5-auth-and-access-control/5.6-api-keys.md) (long-lived, revocable keys for scripts and MCP clients)
+- [5.7 OAuth for MCP clients](part-5-auth-and-access-control/5.7-oauth.md) (sign in from the client, refreshing tokens, revocable connections)
 
 ### Part 6 — Querying and Rendering Data
 

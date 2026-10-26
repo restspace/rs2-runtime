@@ -4,7 +4,7 @@
 // becomes a structured problem+json response attributed to the tenant and
 // trace.
 
-import { authenticate, hasAmbientCredential } from "./authn";
+import { authenticate, challenges, hasAmbientCredential } from "./authn";
 import type { Requester, Service, ServiceContext, TenantControl } from "../services/context";
 import { Body } from "./body";
 import { parseTenantConfig } from "./config-schema";
@@ -129,6 +129,7 @@ export class Runtime {
     const path = msg.url.path;
     const trace = msg.trace.clone();
     const principal = msg.principal;
+    const hadAuthorization = msg.header("authorization") !== undefined;
 
     let resp: Message;
     let err: RsError | undefined;
@@ -138,9 +139,23 @@ export class Runtime {
       err = toRsError(e);
       resp = template.errorResponse(err);
     }
-    if (external && origin !== undefined) {
+    const unauthorized = resp.status === 401;
+    if (external && (origin !== undefined || unauthorized)) {
       const tenant = this.tenants.get(tenantName);
-      if (tenant) tenant.cors.decorate(resp, origin, requestHost);
+      if (tenant) {
+        if (origin !== undefined) tenant.cors.decorate(resp, origin, requestHost);
+        // A 401 says how to get a credential: each authenticator may add its
+        // challenge (an OAuth resource-metadata pointer).
+        if (unauthorized && resp.header("www-authenticate") === undefined) {
+          for (const c of challenges(tenant, { host: requestHost, path, hadAuthorization })) {
+            try {
+              resp.headers.append("www-authenticate", c);
+            } catch {
+              // An invalid header value is dropped, as the Rust host does.
+            }
+          }
+        }
+      }
     }
     // Default caching posture: anything that didn't opt in is never stored
     // (304s are exempt, and a 101 is a handshake, not a representation).
@@ -216,6 +231,26 @@ export class Runtime {
     if (!msg.principal) tokenExp = await authenticate(tenant, msg);
 
     if (isDiscoveryPath(msg.url.path)) return handleDiscovery(tenant, msg, limits);
+
+    // A site-root `/.well-known/<name>` a service claims (RFC 8615, such as
+    // OAuth metadata): public by definition, so it skips the mount's access
+    // check, and read-only.
+    const wkMount = tenant.wellKnownMount(msg.url.path);
+    if (wkMount) {
+      if (msg.method !== "GET" && msg.method !== "HEAD") {
+        throw new RsError(405, codes.BAD_REQUEST, "Method Not Allowed", "a /.well-known/ document is read-only");
+      }
+      msg.url.basePath = wkMount.basePath;
+      msg.url.servicePath = msg.url.path;
+      const release = this.limiter.admit(msg.tenant, limits.tenantConcurrency);
+      try {
+        const inst = tenant.instance(wkMount.basePath);
+        if (!inst) throw RsError.internal("mount has no built instance");
+        return await this.invoke(inst[0], inst[1], msg);
+      } finally {
+        release();
+      }
+    }
 
     const mount = tenant.mounts.route(msg.url.path);
     if (!mount) throw RsError.notFound(`no service mounted at '${msg.url.path}'`);

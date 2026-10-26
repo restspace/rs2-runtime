@@ -995,6 +995,136 @@
     {
       "configSchema": {
         "$schema": "http://json-schema.org/draft-07/schema#",
+        "definitions": {
+          "ClientSettings": {
+            "description": "A client registered in config: its name is shown as verified.",
+            "properties": {
+              "clientId": {
+                "type": "string"
+              },
+              "clientName": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "redirectUris": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "clientId",
+              "redirectUris"
+            ],
+            "type": "object"
+          },
+          "Registration": {
+            "description": "Who may register clients through `POST <mount>/register`.",
+            "oneOf": [
+              {
+                "description": "Anyone (RFC 7591 dynamic registration). A client can do nothing until a signed-in user approves it, and its self-chosen name is shown as unverified.",
+                "enum": [
+                  "open"
+                ],
+                "type": "string"
+              },
+              {
+                "description": "Only the clients listed in `clients`.",
+                "enum": [
+                  "closed"
+                ],
+                "type": "string"
+              }
+            ]
+          }
+        },
+        "description": "`oauth` service config (beyond the base envelope).",
+        "properties": {
+          "accessMinutes": {
+            "default": 60,
+            "description": "Access-token lifetime in minutes (default 60).",
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "allowedRoles": {
+            "default": null,
+            "description": "The only roles a grant may carry (space-separated). Unset: any of the user's roles.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "clients": {
+            "description": "Clients registered in config.",
+            "items": {
+              "$ref": "#/definitions/ClientSettings"
+            },
+            "type": "array"
+          },
+          "dataset": {
+            "default": "oauth",
+            "description": "Prefix of the datasets holding clients, codes and grants (default `oauth`: `oauth-clients`, `oauth-codes`, `oauth-grants`).",
+            "type": "string"
+          },
+          "loginMount": {
+            "default": "/auth",
+            "description": "The `auth` mount the login form is checked against (default `/auth`).",
+            "type": "string"
+          },
+          "loginPage": {
+            "default": null,
+            "description": "A same-site page of your own to sign in on instead of the built-in form. A signed-out user is sent to `<loginPage>?return=<authorize URL>`; it should set the `rs-auth` cookie and go back there.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "maxDays": {
+            "default": 90,
+            "description": "No grant outlives this many days from consent (default 90), so one whose owner lost a role lapses within this time.",
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "refreshDays": {
+            "default": 30,
+            "description": "A refresh token lapses after this many days unused (default 30).",
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "registration": {
+            "allOf": [
+              {
+                "$ref": "#/definitions/Registration"
+              }
+            ],
+            "description": "`open` (default) or `closed`."
+          },
+          "resources": {
+            "default": [
+              "/mcp"
+            ],
+            "description": "The mounts an access token may be used on (default `[\"/mcp\"]`). Their 401s point clients here.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "title": "OAuthSettings",
+        "type": "object"
+      },
+      "description": "An OAuth 2.1 authorization server for MCP clients and other apps: browser login and consent, PKCE codes, rotating refresh tokens, open client registration (RFC 7591), and the metadata clients discover it by. Its access tokens (`Bearer rs2at_…`) work only on the mounts in `resources`. Needs the tenant auth.jwtSecret and an `auth` mount to log in with",
+      "name": "oauth"
+    },
+    {
+      "configSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
         "description": "`mcp` service config (beyond the base envelope): the agent surface served as a Model Context Protocol endpoint. Tools are derived per caller, so the config only names which surface and how the server introduces itself.",
         "properties": {
           "instructions": {

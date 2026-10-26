@@ -292,6 +292,9 @@ pub struct Tenant {
     /// Base paths of the mounts whose service is an authenticator, in config
     /// order: the chain [`crate::authn::authenticate`] runs.
     authenticators: Vec<String>,
+    /// Site-root `/.well-known/<name>` → the base path of the mount whose
+    /// service claims `<name>` ([`Service::well_known`]).
+    well_known: HashMap<String, String>,
 }
 
 impl Tenant {
@@ -445,6 +448,11 @@ impl Tenant {
                     &mount.config,
                     config.auth.as_ref(),
                 )?),
+                "oauth" => Arc::new(crate::services::OAuthService::from_config(
+                    &mount.base_path,
+                    &mount.config,
+                    config.auth.as_ref(),
+                )?),
                 "services" => Arc::new(crate::services::ServicesService::new()),
                 "log" => Arc::new(crate::services::LogReaderService::new()),
                 "message" => Arc::new(crate::services::MessageService::new()),
@@ -552,6 +560,23 @@ impl Tenant {
                     .is_some_and(|(service, _)| service.authenticator().is_some())
             })
             .collect();
+        let mut well_known: HashMap<String, String> = HashMap::new();
+        for m in &config.mounts {
+            let base = crate::router::normalize_base_path(&m.path);
+            let Some((service, _)) = instances.get(&base) else {
+                continue;
+            };
+            for name in service.well_known() {
+                if let Some(other) = well_known.insert(name.to_string(), base.clone()) {
+                    let shown = |b: &str| if b.is_empty() { "/".to_string() } else { b.to_string() };
+                    return Err(RsError::bad_request(format!(
+                        "mounts '{}' and '{}' both answer /.well-known/{name}; mount only one",
+                        shown(&other),
+                        shown(&base)
+                    )));
+                }
+            }
+        }
         // Only an `auth` mount verifies tokens: tenant `auth` settings with
         // no authenticator mounted mean every token is ignored. Said once, on
         // the live build (a dry build at config PUT has no requester).
@@ -567,6 +592,7 @@ impl Tenant {
             mounts,
             instances,
             authenticators,
+            well_known,
             cors: Arc::new(crate::wrapper::CorsPolicy::from_config(
                 config.cors.as_ref(),
             )),
@@ -575,6 +601,13 @@ impl Tenant {
 
     pub fn instance(&self, base_path: &str) -> Option<&(Arc<dyn Service>, Arc<ServiceContext>)> {
         self.instances.get(base_path)
+    }
+
+    /// The mount answering site-root `/.well-known/<name>[/…]`, if any.
+    pub fn well_known_mount(&self, path: &str) -> Option<&Mount> {
+        let name = path.strip_prefix("/.well-known/")?.split('/').next()?;
+        let base = self.well_known.get(name)?;
+        self.mounts.mounts().iter().find(|m| &m.base_path == base)
     }
 
     /// The tenant's authenticators with their mounts' granted contexts, in

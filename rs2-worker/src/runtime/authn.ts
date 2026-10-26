@@ -34,6 +34,30 @@ export interface Authenticator {
   ambientCredential(msg: Message): boolean;
   /// Recognise, verify, and on success set `msg.principal`.
   tryAuthenticate(msg: Message, ctx: ServiceContext): Promise<AuthOutcome>;
+  /// A `WWW-Authenticate` challenge to add when the host answers an external
+  /// request with a 401: how a client that knows nothing yet can find out how
+  /// to get a credential this authenticator accepts. Absent or undefined adds
+  /// nothing.
+  challenge?(req: ChallengeRequest, ctx: ServiceContext): string | undefined;
+}
+
+/// What a 401's challenge is built from: the request as it arrived.
+export interface ChallengeRequest {
+  host: string | undefined;
+  path: string;
+  /// Whether the request carried `Authorization` (so the 401 refused a
+  /// credential, rather than asking for one).
+  hadAuthorization: boolean;
+}
+
+/// Every authenticator's challenge for a 401, in chain order.
+export function challenges(tenant: Tenant, req: ChallengeRequest): string[] {
+  const out: string[] = [];
+  for (const [auth, ctx] of tenant.authenticators()) {
+    const c = auth.challenge?.(req, ctx);
+    if (c !== undefined) out.push(c);
+  }
+  return out;
 }
 
 /// Whether any authenticator in the tenant sees an ambient credential.

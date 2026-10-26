@@ -85,6 +85,30 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
     to_hex(&hasher.finalize())
 }
 
+/// JSON with object keys sorted at every level: the input to a seal, so a
+/// record sealed on one host verifies on the other (`rs2 sync` copies
+/// records between them). The Worker's twin is `canonical` in
+/// `rs2-worker/src/services/apikeys.ts`.
+pub fn canonical_json(v: &serde_json::Value) -> String {
+    use serde_json::Value;
+    match v {
+        Value::Object(m) => {
+            let mut keys: Vec<&String> = m.keys().collect();
+            keys.sort();
+            let fields: Vec<String> = keys
+                .into_iter()
+                .map(|k| format!("{}:{}", Value::String(k.clone()), canonical_json(&m[k])))
+                .collect();
+            format!("{{{}}}", fields.join(","))
+        }
+        Value::Array(a) => format!(
+            "[{}]",
+            a.iter().map(canonical_json).collect::<Vec<_>>().join(",")
+        ),
+        other => other.to_string(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -49,6 +49,31 @@ pub trait Authenticator: Send + Sync {
         msg: &mut Message,
         ctx: &ServiceContext,
     ) -> Result<AuthOutcome, RsError>;
+
+    /// A `WWW-Authenticate` challenge to add when the host answers an
+    /// external request with a 401: how a client that knows nothing yet can
+    /// find out how to get a credential this authenticator accepts. `None`
+    /// (the default) adds nothing.
+    fn challenge(&self, _req: &ChallengeRequest<'_>, _ctx: &ServiceContext) -> Option<String> {
+        None
+    }
+}
+
+/// What a 401's challenge is built from: the request as it arrived.
+pub struct ChallengeRequest<'a> {
+    pub host: Option<&'a str>,
+    pub path: &'a str,
+    /// Whether the request carried `Authorization` (so the 401 refused a
+    /// credential, rather than asking for one).
+    pub had_authorization: bool,
+}
+
+/// Every authenticator's challenge for a 401, in chain order.
+pub fn challenges(tenant: &Tenant, req: &ChallengeRequest<'_>) -> Vec<String> {
+    tenant
+        .authenticators()
+        .filter_map(|(auth, ctx)| auth.challenge(req, ctx))
+        .collect()
 }
 
 /// Whether any authenticator in the tenant sees an ambient credential.

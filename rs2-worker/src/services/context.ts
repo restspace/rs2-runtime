@@ -68,6 +68,11 @@ export interface Service {
   /// A service that authenticates requests returns itself here; the host
   /// then offers every request to it (`runtime/authn.ts`).
   authenticator?(): Authenticator | undefined;
+  /// Names under the site-root `/.well-known/` (RFC 8615) this service
+  /// answers, such as `oauth-authorization-server`. The host routes
+  /// `GET /.well-known/<name>[/…]` to the mount with `servicePath` set to the
+  /// whole request path; `rs2` is the host's own and can't be claimed.
+  wellKnown?(): readonly string[];
 }
 
 /// Whether an `If-None-Match` header value matches the resource's ETag.

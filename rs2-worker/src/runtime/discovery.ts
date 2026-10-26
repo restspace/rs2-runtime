@@ -246,6 +246,13 @@ export function patternOf(mount: Mount): [string, string[]] {
       pattern = "api";
       facets = ["apikeys"];
       break;
+    // `oauth`: an OAuth 2.1 authorization server (authorize, token,
+    // register, revoke, grants); its metadata is at the site-root
+    // `/.well-known/oauth-authorization-server/<mount>`.
+    case "oauth":
+      pattern = "api";
+      facets = ["oauth"];
+      break;
     // `mcp`: the mount root speaks the Model Context Protocol (JSON-RPC by
     // POST); its tools are this agent surface, as the caller sees it.
     case "mcp":

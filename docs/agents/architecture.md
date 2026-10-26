@@ -43,8 +43,13 @@ dispatch offers each request without a principal to them in turn (`Pass` →
 next, `Authenticated` → stop, `Err` → 401, `Unrecognised` → 401 unless a later
 one accepts). Each authenticator claims only its own format, so order never
 changes an outcome. The CSRF guard asks the same chain whether a credential is
-ambient (a cookie). JWTs (`auth`) and API keys (`apikeys`) are both just
-authenticators; a new scheme is a new service, not a host change.
+ambient (a cookie). JWTs (`auth`), API keys (`apikeys`) and OAuth access tokens (`oauth`) are
+all just authenticators; a new scheme is a new service, not a host change.
+Two optional hooks keep it that way: an authenticator may add a
+`WWW-Authenticate` challenge to an external 401 (`Authenticator::challenge`),
+and any service may claim site-root `/.well-known/<name>` documents
+(`Service::well_known`; the host routes them to it, public and read-only, and
+a duplicate claim fails the tenant build).
 
 Pitfall: anything you compute here runs on the hot path. Gate optional work
 behind a cheap check (e.g. `LogStore::enabled()` skips building a record when

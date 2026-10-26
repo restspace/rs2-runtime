@@ -78,26 +78,7 @@ fn now_secs() -> u64 {
         .unwrap_or(0)
 }
 
-/// JSON with object keys sorted at every level, so a seal computed on one
-/// host verifies on the other (`rs2 sync` copies records between them).
-fn canonical(v: &Value) -> String {
-    match v {
-        Value::Object(m) => {
-            let mut keys: Vec<&String> = m.keys().collect();
-            keys.sort();
-            let fields: Vec<String> = keys
-                .into_iter()
-                .map(|k| format!("{}:{}", Value::String(k.clone()), canonical(&m[k])))
-                .collect();
-            format!("{{{}}}", fields.join(","))
-        }
-        Value::Array(a) => format!(
-            "[{}]",
-            a.iter().map(canonical).collect::<Vec<_>>().join(",")
-        ),
-        other => other.to_string(),
-    }
-}
+use crate::crypto::canonical_json as canonical;
 
 /// The fields a seal covers, in a fixed order.
 fn seal_input(id: &str, secret: &str, record: &Value) -> String {

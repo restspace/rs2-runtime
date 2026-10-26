@@ -22,6 +22,7 @@ import type { Channel, MessageGateway } from "../capabilities/message";
 import type { DataStore, FileStore, HttpOut, QueryStore } from "../capabilities/types";
 import { requireStoreRoot, sanitizedStoreRoot } from "../capabilities/types";
 import { ApiKeysService } from "../services/apikeys";
+import { OAuthService } from "../services/oauth";
 import { AuthService } from "../services/auth";
 import type { CatalogueClient } from "../services/catalogue";
 import { CodeService } from "../services/code";
@@ -118,7 +119,19 @@ export class Tenant {
     /// Base paths of the mounts whose service is an authenticator, in
     /// config order: the chain `authenticate` runs.
     private readonly authenticatorPaths: string[],
+    /// Site-root `/.well-known/<name>` → the base path of the mount whose
+    /// service claims `<name>` (`Service.wellKnown`).
+    private readonly wellKnownPaths: Map<string, string> = new Map(),
   ) {}
+
+  /// The mount answering site-root `/.well-known/<name>[/…]`, if any.
+  wellKnownMount(path: string): Mount | undefined {
+    if (!path.startsWith("/.well-known/")) return undefined;
+    const name = path.slice("/.well-known/".length).split("/")[0] ?? "";
+    const base = this.wellKnownPaths.get(name);
+    if (base === undefined) return undefined;
+    return this.mounts.mounts().find((m) => m.basePath === base);
+  }
 
   instance(basePath: string): [Service, ServiceContext] | undefined {
     return this.instances.get(basePath);
@@ -623,6 +636,9 @@ export function buildTenant(
       case "mcp":
         service = new McpService();
         break;
+      case "oauth":
+        service = OAuthService.fromConfig(mount.basePath, mount.config, config.auth);
+        break;
       default:
         if (mount.service.startsWith("code:")) {
           service = CodeService.fromRef(mount.service, adapters.engine);
@@ -671,6 +687,22 @@ export function buildTenant(
   const authenticatorPaths = config.mounts
     .map((m) => normalizeBasePath(m.path))
     .filter((p) => instances.get(p)?.[0].authenticator?.() !== undefined);
+  const wellKnownPaths = new Map<string, string>();
+  for (const m of config.mounts) {
+    const base = normalizeBasePath(m.path);
+    const inst = instances.get(base);
+    if (!inst) continue;
+    for (const wk of inst[0].wellKnown?.() ?? []) {
+      const other = wellKnownPaths.get(wk);
+      if (other !== undefined) {
+        const shown = (b: string) => (b === "" ? "/" : b);
+        throw RsError.badRequest(
+          `mounts '${shown(other)}' and '${shown(base)}' both answer /.well-known/${wk}; mount only one`,
+        );
+      }
+      wellKnownPaths.set(wk, base);
+    }
+  }
   // Only an `auth` mount verifies tokens: tenant `auth` settings with no
   // authenticator mounted mean every token is ignored. Said once, on the
   // live build (a dry build at config PUT has no requester).
@@ -680,5 +712,5 @@ export function buildTenant(
       "tenant has auth settings but no authenticating mount (such as `auth`): tokens will not be accepted",
     );
   }
-  return new Tenant(name, mounts, cors, instances, authenticatorPaths);
+  return new Tenant(name, mounts, cors, instances, authenticatorPaths, wellKnownPaths);
 }

@@ -12,6 +12,7 @@ mod file;
 mod log_reader;
 mod mcp;
 mod message;
+pub mod oauth;
 mod pipeline_service;
 mod proxy;
 mod query;
@@ -30,6 +31,7 @@ pub use log_reader::LogReaderService;
 pub use apikeys::ApiKeysService;
 pub use mcp::{McpService, IDEMPOTENCY_META_KEY as MCP_IDEMPOTENCY_META_KEY, MCP_PROTOCOL_VERSIONS};
 pub use message::MessageService;
+pub use oauth::OAuthService;
 pub use pipeline_service::{PipelineService, PIPELINE_PREFIX, PIPELINE_SUBTREE};
 pub use proxy::ProxyService;
 pub(crate) use proxy::PROXY_INJECTOR_KEY;
@@ -126,6 +128,14 @@ pub trait Service: Send + Sync {
     /// then offers every external request to it ([`crate::authn`]).
     fn authenticator(&self) -> Option<&dyn crate::authn::Authenticator> {
         None
+    }
+
+    /// Names under the site-root `/.well-known/` (RFC 8615) this service
+    /// answers, such as `oauth-authorization-server`. The host routes
+    /// `GET /.well-known/<name>[/…]` to the mount with `service_path` set to
+    /// the whole request path; `rs2` is the host's own and can't be claimed.
+    fn well_known(&self) -> &'static [&'static str] {
+        &[]
     }
 }
 

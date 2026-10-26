@@ -327,6 +327,10 @@ fn pattern_of(mount: &Mount) -> (String, Vec<String>) {
         // `apikeys`: POST mints, GET lists, DELETE /<id> revokes; the mount
         // is also an authenticator for `Bearer rs2k_…`.
         "apikeys" => ("api", vec!["apikeys"]),
+        // `oauth`: an OAuth 2.1 authorization server (authorize, token,
+        // register, revoke, grants); its metadata is at the site-root
+        // `/.well-known/oauth-authorization-server/<mount>`.
+        "oauth" => ("api", vec!["oauth"]),
         "auth" | "services" => ("api", vec![]),
         s if s.starts_with("code:") => ("api", vec![]),
         _ => ("api", vec![]),

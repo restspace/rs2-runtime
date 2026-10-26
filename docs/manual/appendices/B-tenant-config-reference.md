@@ -8,7 +8,7 @@ explanation.
 
 ```json
 {
-  "auth":   { … },         // optional — settings for the auth service (and apikeys)
+  "auth":   { … },         // optional — settings for the auth service (and apikeys, oauth)
   "cors":   { … },         // optional — browser clients
   "retry":  { … },         // optional — tenant-default retry policy
   "catalogues": [ … ],     // optional — external service/adapter catalogues
@@ -58,7 +58,7 @@ Trusted = credentialed CORS + cookie lane; allowed = bearer-only. See 5.5.
 | Field | Notes |
 | --- | --- |
 | `path` | URL prefix; longest-prefix routing on segment boundaries (3.2). Duplicates rejected |
-| `service` | `file` \| `data` \| `pipeline` \| `wrapper` \| `query` \| `template` \| `auth` \| `proxy` \| `sms` \| `services` \| `log` \| `code:<name>@<version>` |
+| `service` | `file` \| `data` \| `pipeline` \| `wrapper` \| `query` \| `template` \| `auth` \| `apikeys` \| `oauth` \| `mcp` \| `proxy` \| `sms` \| `services` \| `log` \| `code:<name>@<version>` |
 | `config` | Service-specific + standard keys (below) |
 
 `access` is operationally essential: omitting it makes the mount unreachable
@@ -89,6 +89,8 @@ in 5.4.
 | `query` | `store: {adapter, root}` selects execution backend/legacy spec root; `specStore` selects authoring storage (6.1, 8.9, 10.7) |
 | `template` | `store: {root}` or `specStore` for compiled template envelopes; requires JS (6.6) |
 | `auth` | usually just `access`; tenant-level `auth` holds the real settings (5.1) |
+| `apikeys` | `maxDays`, `adminRole`, `dataset` (5.6) |
+| `oauth` | `access: "open"`; `resources` (default `["/mcp"]`), `registration` (`open`/`closed`), `clients`, `allowedRoles`, `accessMinutes`/`refreshDays`/`maxDays`, `loginMount`, `loginPage` (5.7) |
 | `proxy` | Fixed external `target` plus host-side credential `inject` (8.10) |
 | `sms` | Provider under `store.adapter` (`code:` or `infra:`); no built-in provider (8.10) |
 | `services` | `access` with `write: "A"`; config changes are operator-only (5.0, 10.4) |

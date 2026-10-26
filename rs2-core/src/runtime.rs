@@ -338,6 +338,7 @@ impl Runtime {
         let path = msg.url.path.clone();
         let trace = msg.trace.clone();
         let principal = msg.principal.clone();
+        let had_authorization = msg.header("authorization").is_some();
 
         let (mut resp, err) = match self.dispatch(msg).await {
             Ok(resp) => (resp, None),
@@ -346,12 +347,27 @@ impl Runtime {
                 (resp, Some(err))
             }
         };
-        if external {
-            if let Some(origin) = origin {
-                if let Some(tenant) = self.tenants.read().await.get(&tenant_name) {
+        let unauthorized = resp.status == Some(StatusCode::UNAUTHORIZED);
+        if external && (origin.is_some() || unauthorized) {
+            if let Some(tenant) = self.tenants.read().await.get(&tenant_name) {
+                if let Some(origin) = &origin {
                     tenant
                         .cors
-                        .decorate(&mut resp, &origin, request_host.as_deref());
+                        .decorate(&mut resp, origin, request_host.as_deref());
+                }
+                // A 401 says how to get a credential: each authenticator may
+                // add its challenge (an OAuth resource-metadata pointer).
+                if unauthorized && resp.header("www-authenticate").is_none() {
+                    let req = crate::authn::ChallengeRequest {
+                        host: request_host.as_deref(),
+                        path: &path,
+                        had_authorization,
+                    };
+                    for c in crate::authn::challenges(tenant, &req) {
+                        if let Ok(v) = http::HeaderValue::from_str(&c) {
+                            resp.headers.append(http::header::WWW_AUTHENTICATE, v);
+                        }
+                    }
                 }
             }
         }
@@ -494,6 +510,30 @@ impl Runtime {
         // documents are already filtered by the caller's read permission.
         if crate::discovery::is_discovery_path(&msg.url.path) {
             return crate::discovery::handle(&tenant, msg, &self.limits).await;
+        }
+
+        // A site-root `/.well-known/<name>` a service claims (RFC 8615, such
+        // as OAuth metadata): public by definition, so it skips the mount's
+        // access check, and read-only.
+        if let Some(mount) = tenant.well_known_mount(&msg.url.path) {
+            if msg.method != http::Method::GET && msg.method != http::Method::HEAD {
+                return Err(RsError::new(
+                    405,
+                    crate::error::codes::BAD_REQUEST,
+                    "Method Not Allowed",
+                    "a /.well-known/ document is read-only",
+                ));
+            }
+            msg.url.base_path = mount.base_path.clone();
+            msg.url.service_path = msg.url.path.clone();
+            let _permit = self
+                .limiter
+                .admit(&msg.tenant, self.limits.tenant_concurrency)
+                .await?;
+            let (service, ctx) = tenant
+                .instance(&mount.base_path)
+                .ok_or_else(|| RsError::internal("mount has no built instance"))?;
+            return self.invoke(service.clone(), ctx.clone(), msg).await;
         }
 
         let mount = tenant.mounts.route(&msg.url.path).ok_or_else(|| {
