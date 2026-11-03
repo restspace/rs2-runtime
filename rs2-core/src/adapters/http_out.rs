@@ -51,11 +51,21 @@ impl HttpOut for UreqHttpOut {
             )));
         }
         let method = msg.method.to_string();
-        let headers: Vec<(String, String)> = msg
+        let mut headers: Vec<(String, String)> = msg
             .headers
             .iter()
             .filter_map(|(k, v)| v.to_str().ok().map(|s| (k.to_string(), s.to_string())))
             .collect();
+        // A guest's `ctx.request` body carries its media type on the body, not
+        // as a header, and the `code:` httpOut grant calls this adapter
+        // directly. Without this, JSON and form bodies left with no
+        // Content-Type and strict APIs (Turnstile siteverify, Stripe) refused
+        // them. Same rule as the Worker's `FetchHttpOut`.
+        if let Some(b) = &msg.body {
+            if !msg.headers.contains_key(http::header::CONTENT_TYPE) {
+                headers.push(("content-type".to_string(), b.media_type.to_string()));
+            }
+        }
         let body_bytes = match &mut msg.body {
             None => None,
             Some(b) => Some(b.materialize(100 * 1024 * 1024).await?.to_vec()),

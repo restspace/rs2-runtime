@@ -19,6 +19,11 @@ export class FetchHttpOut implements HttpOut {
     }
     const headers = new Headers();
     msg.headers.forEach((v, k) => headers.append(k, v));
+    // A guest's `ctx.request` body carries its media type on the body, not as a
+    // header, and the `code:` httpOut grant calls this adapter directly. Without
+    // this, JSON and form bodies left with no Content-Type and strict APIs
+    // (Turnstile siteverify, Stripe) refused them.
+    if (msg.body && !headers.has("content-type")) headers.set("content-type", msg.body.mediaType.toString());
     const bodyBytes = msg.body ? await msg.body.materialize(BODY_CAP) : undefined;
     const template = msg.response(200, undefined);
     let upstream: Response;
