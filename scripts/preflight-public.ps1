@@ -92,7 +92,7 @@ $contentRules = @(
 )
 
 # Files that legitimately mention secret-ish words (don't flag their content).
-$allowFiles = @('LICENSING.md','LICENSE','CONTRIBUTING.md','scripts/preflight-public.ps1')
+$allowFiles = @('LICENSE','CONTRIBUTING.md','scripts/preflight-public.ps1')
 
 $scanned = 0
 foreach ($rel in $textFiles) {
@@ -121,7 +121,7 @@ foreach ($rel in $textFiles) {
 }
 
 # --- 4. Required files present? ----------------------------------------------
-foreach ($req in @('LICENSE','LICENSING.md','README.md')) {
+foreach ($req in @('LICENSE','README.md')) {
     if (-not (Test-Path (Join-Path $root $req))) {
         $sev = if ($req -eq 'LICENSE') { 'HIGH' } else { 'MED' }
         Add-Finding $sev 'missing-file' $req 'Expected before a public release'

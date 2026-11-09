@@ -33,3 +33,6 @@ rsconfig.*.json
 /.claude/
 /PUBLIC-RELEASE-HANDOFF.md
 /PUBLICITY-PLAN.md
+# Local deploy-vars backup and tenant asset working copies — never commit.
+/rs2-worker/.deploy.vars.free-plan.bak.json
+/tenants-assets/

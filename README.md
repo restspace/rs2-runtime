@@ -270,8 +270,6 @@ operator's card: [`rs2-worker/README.md`](rs2-worker/README.md).
 
 ## License
 
-RS2 is **dual-licensed**: open source under **AGPL-3.0-only**
-([`LICENSE`](LICENSE)), with a **commercial license** available for
-closed-source embedding or hosted offerings — see
-[`LICENSING.md`](LICENSING.md). Contributions: [`CONTRIBUTING.md`](CONTRIBUTING.md).
+RS2 is released under the **MIT License** — see [`LICENSE`](LICENSE).
+Contributions: [`CONTRIBUTING.md`](CONTRIBUTING.md).
 Security reports: [`SECURITY.md`](SECURITY.md).

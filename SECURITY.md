@@ -17,8 +17,7 @@ In scope: the `rs2-core`, `rs2-server`, and `rs2-cli` crates in this repository 
 sandbox escape, capability bypass, tenant-isolation break, authentication
 bypass, path traversal, or denial-of-service via the runtime/dispatch path.
 
-Out of scope: the AGPL-3.0 copyleft obligations (see [`LICENSING.md`](LICENSING.md))
-and defects in third-party SDKs exercised only by the test corpus under `corpus/`.
+Out of scope: defects in third-party SDKs exercised only by the test corpus under `corpus/`.
 
 ## Safe harbor
 

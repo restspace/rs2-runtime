@@ -12,13 +12,11 @@ not receive a timely response.
 Issues describing bugs or use cases are welcome and useful, even though I may not
 act on them quickly. Please don't expect a roadmap commitment.
 
-## Why PRs aren't being merged yet
+## Pull requests
 
-RS2 is [dual-licensed](LICENSING.md) (AGPL-3.0 plus a commercial license). To
-keep the commercial-license option open, the project must be able to relicense
-all of its code — which means any merged contribution would require a Contributor
-License Agreement (CLA) granting that right. Rather than impose CLA overhead
-prematurely, external contributions are simply not being accepted for now.
+RS2 is released under the [MIT License](LICENSE); anything contributed would be
+under the same terms. External code contributions aren't being accepted for
+now, while the design is still moving quickly.
 
 If you have something substantial you'd like to contribute, open an issue to
 discuss it first.
