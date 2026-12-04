@@ -76,6 +76,11 @@ export function parseCustomHostname(result: JsonObject): CustomHostname {
   };
 }
 
+/// The global `fetch`, called unbound. Stored as a field and invoked as
+/// `this.fetchFn(...)`, the Workers runtime rejects it with "Illegal
+/// invocation" (its `this` is the provider, not the global scope).
+const platformFetch: typeof fetch = (input, init) => fetch(input, init);
+
 /// The zone-scoped custom-hostnames client. `fetchFn` is injectable so unit
 /// tests run against canned responses — the real API is never reachable from
 /// tests or local dev.
@@ -83,7 +88,7 @@ export class CfSaasApi {
   constructor(
     private readonly apiToken: string,
     private readonly zoneId: string,
-    private readonly fetchFn: typeof fetch = fetch,
+    private readonly fetchFn: typeof fetch = platformFetch,
     private readonly baseUrl = "https://api.cloudflare.com/client/v4",
   ) {}
 
@@ -172,7 +177,7 @@ export interface DomainsEnv {
 
 /// The CF client when both secrets are configured; otherwise `undefined`
 /// (registry-only mode).
-export function cfApiFromEnv(env: DomainsEnv, fetchFn: typeof fetch = fetch): CfSaasApi | undefined {
+export function cfApiFromEnv(env: DomainsEnv, fetchFn: typeof fetch = platformFetch): CfSaasApi | undefined {
   if (!env.CF_API_TOKEN || !env.CF_ZONE_ID) return undefined;
   return new CfSaasApi(env.CF_API_TOKEN, env.CF_ZONE_ID, fetchFn);
 }
@@ -307,7 +312,7 @@ export class ManualProvider implements DomainProvider {
 
   constructor(
     private readonly target: string | null,
-    private readonly fetchFn: typeof fetch = fetch,
+    private readonly fetchFn: typeof fetch = platformFetch,
   ) {}
 
   async ensure(host: string, token: string): Promise<Attachment> {
@@ -343,7 +348,7 @@ export class ManualProvider implements DomainProvider {
 /// are set, otherwise the self-check. Never nothing — an unconfigured
 /// deployment used to accept a domain and provision precisely nothing, which
 /// looked like success and wasn't.
-export function providerFromEnv(env: DomainsEnv, fetchFn: typeof fetch = fetch): DomainProvider {
+export function providerFromEnv(env: DomainsEnv, fetchFn: typeof fetch = platformFetch): DomainProvider {
   const api = cfApiFromEnv(env, fetchFn);
   const target = cnameTarget(env);
   return api ? new CloudflareSaasProvider(api, target) : new ManualProvider(target, fetchFn);
