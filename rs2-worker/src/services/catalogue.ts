@@ -13,22 +13,24 @@ import { hostMatches, urlHost } from "../runtime/outbound";
 
 const CATALOGUE_CAP = 64 * 1024 * 1024;
 
-/// One installable service or adapter advertised by a catalogue. Mirrors
-/// `catalogue.rs`'s `CatalogueItem` (serde camelCase); `raw` is the item's
-/// serde-shaped serialization — required fields plus the present optionals,
-/// in struct order — for listings that embed the whole item.
+/// One installable service or adapter advertised by a catalogue: a module
+/// manifest (`runtime/manifest.ts`) plus `version` and `bundleUrl` — the
+/// Rust `CatalogueItem` (named fields + a flattened `rest`). `raw` is its
+/// serialization, for listings that embed the whole item.
 export interface CatalogueItem {
   name: string;
-  kind: string;
-  adapterKind?: string;
   engine: string;
   version: string;
   bundleUrl: string;
-  description?: string;
-  endpoints: Json;
-  capabilities: Json;
-  configSchema: Json;
+  /// Every other field: the rest of the manifest.
+  rest: JsonObject;
   raw: JsonObject;
+}
+
+/// The module manifest an item describes: everything but `version` and
+/// `bundleUrl` (`CatalogueItem::manifest`).
+export function manifestOf(item: CatalogueItem): JsonObject {
+  return { ...item.rest, name: item.name, engine: item.engine };
 }
 
 export interface CatalogueDoc {
@@ -56,37 +58,19 @@ function parseItem(value: Json): CatalogueItem {
     if (typeof v !== "string") throw new Error(`invalid type for field \`${k}\`: expected a string`);
     return v;
   };
-  const optionalString = (k: string): string | undefined => {
-    const v = value[k];
-    if (v === undefined || v === null) return undefined;
-    if (typeof v !== "string") throw new Error(`invalid type for field \`${k}\`: expected a string`);
-    return v;
-  };
   const item: CatalogueItem = {
     name: required("name"),
-    kind: required("kind"),
-    adapterKind: optionalString("adapterKind"),
     engine: required("engine"),
     version: required("version"),
     bundleUrl: required("bundleUrl"),
-    description: optionalString("description"),
-    endpoints: value.endpoints ?? null,
-    capabilities: value.capabilities ?? null,
-    configSchema: value.configSchema ?? null,
+    rest: {},
     raw: {},
   };
-  // `serde_json::to_value(&item)`: struct order, `Option::is_none` and
-  // `Value::is_null` fields skipped, unknown source keys dropped.
-  const raw: JsonObject = { name: item.name, kind: item.kind };
-  if (item.adapterKind !== undefined) raw.adapterKind = item.adapterKind;
-  raw.engine = item.engine;
-  raw.version = item.version;
-  raw.bundleUrl = item.bundleUrl;
-  if (item.description !== undefined) raw.description = item.description;
-  if (item.endpoints !== null) raw.endpoints = item.endpoints;
-  if (item.capabilities !== null) raw.capabilities = item.capabilities;
-  if (item.configSchema !== null) raw.configSchema = item.configSchema;
-  item.raw = raw;
+  for (const [k, v] of Object.entries(value)) {
+    if (!["name", "engine", "version", "bundleUrl"].includes(k)) item.rest[k] = v;
+  }
+  // `serde_json::to_value(&item)`: the named fields, then the flattened rest.
+  item.raw = { name: item.name, engine: item.engine, version: item.version, bundleUrl: item.bundleUrl, ...item.rest };
   return item;
 }
 

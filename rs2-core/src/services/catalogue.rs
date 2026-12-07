@@ -22,32 +22,35 @@ pub struct CatalogueDoc {
     pub items: Vec<CatalogueItem>,
 }
 
-/// One installable service or adapter advertised by a catalogue. Mirrors the
-/// local `manifest.json` shape plus the catalogue fields (`version` content
-/// hash + `bundleUrl`).
+/// One installable service or adapter advertised by a catalogue: a module
+/// manifest (`crate::manifest`, `docs/agents/code-manifest.md`) plus the two
+/// catalogue fields, `version` and `bundleUrl`.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CatalogueItem {
     pub name: String,
-    /// `"service"` or `"adapter"`.
-    pub kind: String,
-    /// For `kind == "adapter"`: `"data" | "file" | "query"`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub adapter_kind: Option<String>,
     /// `"js"` or `"wasm"`.
     pub engine: String,
-    /// Content hash (`version_of`) the fetched bundle must match.
+    /// The version the fetched bundle and this item's manifest must hash to
+    /// (`manifest::version_with`).
     pub version: String,
     /// Absolute URL serving the bundle bytes.
     pub bundle_url: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub description: Option<String>,
-    #[serde(default, skip_serializing_if = "serde_json::Value::is_null")]
-    pub endpoints: serde_json::Value,
-    #[serde(default, skip_serializing_if = "serde_json::Value::is_null")]
-    pub capabilities: serde_json::Value,
-    #[serde(default, skip_serializing_if = "serde_json::Value::is_null")]
-    pub config_schema: serde_json::Value,
+    /// Every other field: the rest of the manifest (`kind`, `paths`,
+    /// `capabilities`, `configSchema`, …).
+    #[serde(flatten)]
+    pub rest: serde_json::Map<String, serde_json::Value>,
+}
+
+impl CatalogueItem {
+    /// The module manifest this item describes: everything but `version`
+    /// and `bundleUrl`.
+    pub fn manifest(&self) -> serde_json::Value {
+        let mut m = self.rest.clone();
+        m.insert("name".into(), serde_json::json!(self.name));
+        m.insert("engine".into(), serde_json::json!(self.engine));
+        serde_json::Value::Object(m)
+    }
 }
 
 /// Host-side catalogue fetch capability (operator-bounded). Injected only into

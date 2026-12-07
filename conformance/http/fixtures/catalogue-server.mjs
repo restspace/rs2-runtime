@@ -11,9 +11,9 @@
 // dormant half instead.
 //
 // Contract the suite relies on (`/cat.json`):
-//   greeter  a JS service item whose `version` IS the content hash of its
-//            bundle  → install succeeds
-//   tamper   a JS service item whose `version` is NOT its bundle's hash
+//   greeter  a JS service item whose `version` IS the hash of its bundle
+//            and manifest  → install succeeds
+//   tamper   a JS service item whose `version` is NOT that hash
 //            → install must refuse with 400 (the hash pin)
 //
 // Point the runner at it with
@@ -24,27 +24,33 @@ import { createServer } from "node:http";
 import { argv } from "node:process";
 import { fileURLToPath } from "node:url";
 
-/** `rs2_core::services::code::version_of`: sha256, first 8 bytes, hex. */
-export function versionOf(bytes) {
-  return createHash("sha256").update(bytes).digest("hex").slice(0, 16);
+const sha = (b) => createHash("sha256").update(b).digest();
+
+/** `rs2_core::manifest::canonical`: object keys sorted at every level. */
+function canonical(v) {
+  if (Array.isArray(v)) return `[${v.map(canonical).join(",")}]`;
+  if (v && typeof v === "object") {
+    return `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canonical(v[k])}`).join(",")}}`;
+  }
+  return JSON.stringify(v);
 }
+
+/** `rs2_core::manifest::version_with`: sha256(sha256(bundle) ‖ sha256(canonical(manifest))), 8 bytes, hex. */
+export function versionWith(bundle, manifest) {
+  return sha(Buffer.concat([sha(bundle), sha(canonical(manifest))])).toString("hex").slice(0, 16);
+}
+
+const GREETER_MANIFEST = { name: "greeter", kind: "service", engine: "js", description: "a greeter" };
 
 const GREETER = 'export default (msg, ctx) => ({ status: 200, body: "hello from the catalogue" });\n';
 const TAMPER = 'export default (msg, ctx) => ({ status: 200, body: "tampered" });\n';
-/** Deliberately not `versionOf(TAMPER)` — the hash pin must catch it. */
+/** Deliberately not the real hash — the hash pin must catch it. */
 const TAMPER_DECLARED = "0123456789abcdef";
 
 export function catalogueDoc(base) {
   return {
     items: [
-      {
-        name: "greeter",
-        kind: "service",
-        engine: "js",
-        version: versionOf(GREETER),
-        bundleUrl: `${base}/greeter.js`,
-        description: "a greeter",
-      },
+      { ...GREETER_MANIFEST, version: versionWith(GREETER, GREETER_MANIFEST), bundleUrl: `${base}/greeter.js` },
       {
         name: "tamper",
         kind: "service",
@@ -81,7 +87,7 @@ const server = createServer((req, res) => {
   }
 });
 
-// Only listen when run as a program: the suite imports `versionOf`/`catalogueDoc`.
+// Only listen when run as a program: the suite imports `catalogueDoc`.
 if (argv[1] && fileURLToPath(import.meta.url) === argv[1]) {
   server.listen(port, host, () => {
     console.log(`[catalogue-server] http://${host}:${port}/cat.json`);

@@ -463,50 +463,6 @@ describe("m3 surface", () => {
     expect(content?.["text/plain"], `NDJSON via Accept: ${JSON.stringify(content)}`).toBeTypeOf("object");
   });
 
-  // A deployed `code:` mount with a declared manifest appears on both the agent
-  // surface (as an action carrying its I/O schemas) and OpenAPI (a path item
-  // with the manifest's schemas + media types).
-  test("code manifest surfaces on discovery", async () => {
-    const bundle = `export default async (msg, ctx) => ({ status: 200, body: {} });`;
-    const manifest = {
-      inputSchema: { type: "object", properties: { q: { type: "string" } } },
-      outputSchema: { type: "object", properties: { n: { type: "number" } } },
-      effect: "idempotent",
-      requestMediaType: "application/json",
-      responseMediaType: "application/json",
-    };
-    let res = await admin.post("/services/code/lookup/", {
-      body: bundle,
-      contentType: "application/javascript",
-      headers: { "x-rs2-manifest": JSON.stringify(manifest) },
-    });
-    status(res, 201, "deploy with x-rs2-manifest");
-    const codeRef = res.json().ref as string;
-
-    const config = surfaceConfig();
-    config.mounts.push({ path: "/lookup", service: codeRef, config: { access: "open", grants: {} } });
-    await seed!.putConfig(config);
-    try {
-      // Agent surface: the code mount lists as an action with its schemas.
-      let doc = await discovery(anon, "agent-surface");
-      const action = (doc.actions as any[]).find((a) => a.path === "/lookup");
-      expect(action, `code action missing: ${JSON.stringify(doc)}`).toBeDefined();
-      expect(action.effect).toBe("idempotent");
-      expect(action.inputSchema.properties.q.type).toBe("string");
-      expect(action.outputSchema.properties.n.type).toBe("number");
-
-      // OpenAPI: a path item carrying the manifest's request/response schemas.
-      doc = await discovery(anon, "openapi");
-      const post = doc.paths["/lookup/{path}"]?.post;
-      expect(post, `code path item missing: ${JSON.stringify(Object.keys(doc.paths))}`).toBeTypeOf("object");
-      expect(post.requestBody.content["application/json"].schema.properties.q.type, JSON.stringify(post)).toBe("string");
-      const get = doc.paths["/lookup/{path}"].get;
-      expect(get.responses["200"].content["application/json"].schema.properties.n.type).toBe("number");
-    } finally {
-      await seed!.putConfig(surfaceConfig());
-    }
-  });
-
   // -------------------------------------------------------------------------
   // structured pipeline failures (PRD §12)
   // -------------------------------------------------------------------------

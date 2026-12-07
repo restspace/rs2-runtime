@@ -166,7 +166,7 @@ store | socket | images`. Extra grants are allowed.
 ## G. Status
 
 1. Model + matcher + version + `manifestSchema` — done
-2. Identity (deploy, install, sync) — pending
+2. Identity (deploy, install, sync) — done
 3. Enforcement + config checks — pending
 4. Discovery + OPTIONS + MCP — pending
 5. CLI — pending

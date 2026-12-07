@@ -13,10 +13,42 @@ import { adapterKind } from "../runtime/infra";
 import { MediaType } from "../runtime/media-type";
 import type { Message } from "../runtime/message";
 import { urlHost } from "../runtime/outbound";
+import { parseManifest, versionWith } from "../runtime/manifest";
+import { manifestOf } from "./catalogue";
 import { CODE_PREFIX, versionOf } from "./code";
 import type { DynamicWorkerEngine } from "../engines/dynamic-worker";
 import { etagVersion, pagination } from "./context";
 import type { Service, ServiceContext, TenantControl } from "./context";
+
+/// Deploy request header carrying the module manifest (`code-manifest.md`).
+const MANIFEST_HEADER = "x-rs2-manifest";
+
+/// Parse and validate a deploy's manifest header against its bundle: valid,
+/// named like the bundle, for its engine (`parse_manifest_header` in Rust).
+function parseManifestHeader(header: string | undefined, name: string, isJs: boolean): JsonObject | undefined {
+  if (header === undefined) return undefined;
+  let value: Json;
+  try {
+    value = JSON.parse(header) as Json;
+  } catch (e) {
+    throw RsError.badRequest(`X-RS2-Manifest is not valid JSON: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  const parsed = parseManifest(value);
+  if ("err" in parsed) throw RsError.badRequest(`X-RS2-Manifest is not a valid manifest: ${parsed.err.join("; ")}`);
+  if (parsed.ok.name !== name) {
+    throw RsError.badRequest(`X-RS2-Manifest names '${parsed.ok.name}' but the bundle is being deployed as '${name}'`);
+  }
+  const engine = isJs ? "js" : "wasm";
+  if (parsed.ok.engine !== engine) {
+    throw RsError.badRequest(`X-RS2-Manifest declares engine '${parsed.ok.engine}' but the bundle is ${engine}`);
+  }
+  return value as JsonObject;
+}
+
+/// Over the bundle and its manifest when it has one (`bundle_version`).
+async function bundleVersion(bytes: Uint8Array, manifest: JsonObject | undefined): Promise<string> {
+  return manifest === undefined ? versionOf(bytes) : versionWith(bytes, manifest);
+}
 
 /// The placeholder secrets read back as. A PUT carrying it means "keep the stored value".
 export const SECRET_MASK = "<secret>";
@@ -172,9 +204,11 @@ export class ServicesService implements Service {
     if (m === "POST" && rest.length === 1) {
       const name = rest[0]!;
       if (name === "" || /[/\\.]/.test(name)) throw RsError.badRequest("invalid code bundle name");
-      const manifest = msg.header("x-rs2-manifest");
+      const header = msg.header(MANIFEST_HEADER);
       const [bytes, isJs, validated] = await this.validateBundle(msg, ctx);
-      const [version, child] = await ServicesService.storeBundle(files, name, bytes, isJs);
+      const manifest = parseManifestHeader(header, name, isJs);
+      const version = await bundleVersion(bytes, manifest);
+      const child = await ServicesService.storeBundle(files, name, version, bytes, isJs);
       if (manifest !== undefined) await ServicesService.storeManifest(files, name, version, manifest);
       const resp = msg.response(
         201,
@@ -187,12 +221,13 @@ export class ServicesService implements Service {
     if (m === "PUT" && rest.length === 2) {
       const [name, version] = rest as [string, string];
       const s = stem(version);
-      const manifest = msg.header("x-rs2-manifest");
+      const header = msg.header(MANIFEST_HEADER);
       const [bytes, isJs] = await this.validateBundle(msg, ctx);
-      const computed = await versionOf(bytes);
+      const manifest = parseManifestHeader(header, name, isJs);
+      const computed = await bundleVersion(bytes, manifest);
       if (computed !== s) {
         throw RsError.conflict(
-          `versions are content-addressed: these bytes are '${computed}', not '${s}' — POST ${msg.url.basePath}/code/${name}/ to deploy them`,
+          `versions are content-addressed: these bytes and manifest are '${computed}', not '${s}' — POST ${msg.url.basePath}/code/${name}/ to deploy them`,
         );
       }
       if (manifest !== undefined) await ServicesService.storeManifest(files, name, s, manifest);
@@ -262,29 +297,22 @@ export class ServicesService implements Service {
     return true;
   }
 
+  /// Write a bundle at its content-derived name; returns the child filename.
   private static async storeBundle(
     files: ScopedFileStore,
     name: string,
+    version: string,
     bytes: Uint8Array,
     isJs: boolean,
-  ): Promise<[string, string]> {
-    const version = await versionOf(bytes);
+  ): Promise<string> {
     const [child, mediaType] = isJs ? [`${version}.js`, "application/javascript"] : [`${version}.wasm`, "application/wasm"];
     await files.write(`/${name}/${child}`, Body.fromBytes(bytes, new MediaType(mediaType)));
-    return [version, child];
+    return child;
   }
 
-  private static async storeManifest(files: ScopedFileStore, name: string, version: string, manifest: string): Promise<void> {
-    let value: Json;
-    try {
-      value = JSON.parse(manifest) as Json;
-    } catch (e) {
-      throw RsError.badRequest(`X-RS2-Manifest is not valid JSON: ${e instanceof Error ? e.message : String(e)}`);
-    }
-    if (!value || typeof value !== "object" || Array.isArray(value)) {
-      throw RsError.badRequest("X-RS2-Manifest must be a JSON object");
-    }
-    await files.write(`/${name}/${version}.manifest.json`, Body.fromJson(value));
+  /// The validated manifest beside its bundle; the version already covers it.
+  private static async storeManifest(files: ScopedFileStore, name: string, version: string, manifest: JsonObject): Promise<void> {
+    await files.write(`/${name}/${version}.manifest.json`, Body.fromJson(manifest));
   }
 
   private async listCatalogues(msg: Message, ctx: ServiceContext, control: TenantControl): Promise<Message> {
@@ -388,18 +416,27 @@ export class ServicesService implements Service {
     const item = doc.items.find((i) => i.name === itemName && i.version === itemVersion);
     if (!item) throw RsError.notFound(`catalogue '${catName}' has no item '${itemName}@${itemVersion}'`);
     if (item.name === "" || /[/\\.]/.test(item.name)) throw RsError.badRequest(`invalid code bundle name '${item.name}'`);
+    // The item is a manifest: valid, and hashing (with the bundle) to the
+    // pinned version, so a mirror can swap neither code nor contract.
+    const manifest = manifestOf(item);
+    const parsed = parseManifest(manifest);
+    if ("err" in parsed) {
+      throw RsError.badRequest(`catalogue item '${itemName}' is not a valid manifest: ${parsed.err.join("; ")}`);
+    }
     const bytes = await client.fetchBundle(item.bundleUrl);
-    const computed = await versionOf(bytes);
+    const computed = await versionWith(bytes, manifest);
     if (computed !== item.version) {
       throw RsError.badRequest(
-        `bundle content hash '${computed}' does not match catalogue version '${item.version}' for '${itemName}' — refusing`,
+        `bundle and manifest hash to '${computed}', not catalogue version '${item.version}' for '${itemName}' — refusing`,
       );
     }
     const isJs = item.engine === "js";
     if (!ctx.files) throw RsError.internal("services service has no file capability");
     const files = ctx.files.prefixed(CODE_PREFIX);
     const validated = await this.compileCheckBytes(bytes, isJs);
-    const [version] = await ServicesService.storeBundle(files, item.name, bytes, isJs);
+    const version = item.version;
+    await ServicesService.storeBundle(files, item.name, version, bytes, isJs);
+    await ServicesService.storeManifest(files, item.name, version, manifest);
     return msg.response(
       201,
       Body.fromJson({ name: item.name, version, ref: `code:${item.name}@${version}`, validated }),

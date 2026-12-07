@@ -279,7 +279,7 @@ describe.runIf(LIVE)("catalogue (live — fixture server allowlisted)", () => {
     const res = await install(seed, { catalogue: "main", name: "tamper", version: tamperVersion });
     expect(res.status, res.describe()).toBe(400);
     const p = res.problem();
-    expect(String(p.detail), p.detail).toContain("does not match catalogue version");
+    expect(String(p.detail), p.detail).toContain("not catalogue version");
     // Nothing was stored.
     const read = await seed.admin.get(`/services/code/tamper/${tamperVersion}`);
     expect(read.status, `nothing stored for the refused install: ${read.describe()}`).toBe(404);

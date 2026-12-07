@@ -32,6 +32,52 @@ fn catalogue() -> serde_json::Value {
     crate::config_schema::catalogue()
 }
 
+/// Deploy request header carrying the module manifest
+/// (`docs/agents/code-manifest.md`).
+const MANIFEST_HEADER: &str = "x-rs2-manifest";
+
+/// Parse and validate a deploy's manifest header against the bundle it
+/// arrives with: a valid manifest, named like the bundle, for its engine.
+/// `None` when there is no header — the module then runs undescribed.
+fn parse_manifest_header(
+    header: Option<&str>,
+    name: &str,
+    is_js: bool,
+) -> Result<Option<serde_json::Value>, RsError> {
+    let Some(text) = header else { return Ok(None) };
+    let value: serde_json::Value = serde_json::from_str(text)
+        .map_err(|e| RsError::bad_request(format!("X-RS2-Manifest is not valid JSON: {e}")))?;
+    let manifest = crate::manifest::Manifest::parse(&value).map_err(|problems| {
+        RsError::bad_request(format!(
+            "X-RS2-Manifest is not a valid manifest: {}",
+            problems.join("; ")
+        ))
+    })?;
+    if manifest.name != name {
+        return Err(RsError::bad_request(format!(
+            "X-RS2-Manifest names '{}' but the bundle is being deployed as '{name}'",
+            manifest.name
+        )));
+    }
+    let engine = if is_js { "js" } else { "wasm" };
+    if manifest.engine != engine {
+        return Err(RsError::bad_request(format!(
+            "X-RS2-Manifest declares engine '{}' but the bundle is {engine}",
+            manifest.engine
+        )));
+    }
+    Ok(Some(value))
+}
+
+/// A bundle's content-addressed version: over the bundle and its manifest
+/// when it has one, so the ref pins the contract the host enforces.
+fn bundle_version(bytes: &[u8], manifest: Option<&serde_json::Value>) -> String {
+    match manifest {
+        Some(m) => crate::manifest::version_with(bytes, m),
+        None => super::code::version_of(bytes),
+    }
+}
+
 /// The placeholder secrets read back as. A PUT carrying it means "keep the
 /// stored value".
 pub const SECRET_MASK: &str = "<secret>";
@@ -245,11 +291,13 @@ impl ServicesService {
                 if name.is_empty() || name.contains(['/', '\\', '.']) {
                     return Err(RsError::bad_request("invalid code bundle name"));
                 }
-                let manifest = msg.header("x-rs2-manifest").map(str::to_string);
+                let header = msg.header(MANIFEST_HEADER).map(str::to_string);
                 let (bytes, is_js, validated) = self.validate_bundle(&mut msg, ctx).await?;
-                let (version, child) = Self::store_bundle(&files, &name, bytes, is_js).await?;
-                if let Some(manifest) = manifest {
-                    Self::store_manifest(&files, &name, &version, &manifest).await?;
+                let manifest = parse_manifest_header(header.as_deref(), &name, is_js)?;
+                let version = bundle_version(&bytes, manifest.as_ref());
+                let child = Self::store_bundle(&files, &name, &version, bytes, is_js).await?;
+                if let Some(manifest) = &manifest {
+                    Self::store_manifest(&files, &name, &version, manifest).await?;
                 }
                 let mut resp = msg.response(
                     http::StatusCode::CREATED,
@@ -274,18 +322,19 @@ impl ServicesService {
                     .trim_end_matches(".wasm")
                     .trim_end_matches(".js")
                     .to_string();
-                let manifest = msg.header("x-rs2-manifest").map(str::to_string);
+                let header = msg.header(MANIFEST_HEADER).map(str::to_string);
                 let (bytes, is_js, _) = self.validate_bundle(&mut msg, ctx).await?;
-                let computed = super::code::version_of(&bytes);
+                let manifest = parse_manifest_header(header.as_deref(), &name, is_js)?;
+                let computed = bundle_version(&bytes, manifest.as_ref());
                 if computed != stem {
                     return Err(RsError::conflict(format!(
-                        "versions are content-addressed: these bytes are '{computed}', not \
-                         '{stem}' — POST {}/code/{name}/ to deploy them",
+                        "versions are content-addressed: these bytes and manifest are \
+                         '{computed}', not '{stem}' — POST {}/code/{name}/ to deploy them",
                         msg.url.base_path
                     )));
                 }
-                if let Some(manifest) = manifest {
-                    Self::store_manifest(&files, &name, &stem, &manifest).await?;
+                if let Some(manifest) = &manifest {
+                    Self::store_manifest(&files, &name, &stem, manifest).await?;
                 }
                 let child = if is_js {
                     format!("{stem}.js")
@@ -410,14 +459,14 @@ impl ServicesService {
     }
 
     /// Write validated bundle bytes into the code store at their
-    /// content-derived name; returns (version, child filename).
+    /// content-derived name (`bundle_version`); returns the child filename.
     async fn store_bundle(
         files: &crate::capabilities::ScopedFileStore,
         name: &str,
+        version: &str,
         bytes: bytes::Bytes,
         is_js: bool,
-    ) -> Result<(String, String), RsError> {
-        let version = super::code::version_of(&bytes);
+    ) -> Result<String, RsError> {
         let (child, media_type) = if is_js {
             (format!("{version}.js"), "application/javascript")
         } else {
@@ -429,30 +478,22 @@ impl ServicesService {
                 crate::message::Body::from_bytes(bytes, crate::message::MediaType::new(media_type)),
             )
             .await?;
-        Ok((version, child))
+        Ok(child)
     }
 
-    /// Store an optional deploy manifest alongside the content-addressed bundle
-    /// (`.rs2-code/<name>/<version>.manifest.json`). The manifest declares the
-    /// service's I/O schemas, effect class, media types, and (optionally) a
-    /// store pattern — surfaced verbatim on the discovery surface. It is
-    /// metadata about the deployment, not part of the content hash, so the
-    /// version is unchanged. Must be a JSON object.
+    /// Store a validated manifest beside its bundle
+    /// (`.rs2-code/<name>/<version>.manifest.json`); the version already
+    /// covers it, so the sidecar is as immutable as the bundle.
     async fn store_manifest(
         files: &crate::capabilities::ScopedFileStore,
         name: &str,
         version: &str,
-        manifest: &str,
+        manifest: &serde_json::Value,
     ) -> Result<(), RsError> {
-        let value: serde_json::Value = serde_json::from_str(manifest)
-            .map_err(|e| RsError::bad_request(format!("X-RS2-Manifest is not valid JSON: {e}")))?;
-        if !value.is_object() {
-            return Err(RsError::bad_request("X-RS2-Manifest must be a JSON object"));
-        }
         files
             .write(
                 &format!("/{name}/{version}.manifest.json"),
-                crate::message::Body::from_json(&value),
+                crate::message::Body::from_json(manifest),
             )
             .await?;
         Ok(())
@@ -662,12 +703,21 @@ impl ServicesService {
             )));
         }
 
-        // Fetch (allowlist enforced inside the client) and pin by content hash.
+        // The item is a manifest: it must be a valid one, and (with the
+        // bundle the allowlist-checked client fetches) hash to the pinned
+        // version, so a mirror can swap neither the code nor the contract.
+        let manifest = item.manifest();
+        if let Err(problems) = crate::manifest::Manifest::parse(&manifest) {
+            return Err(RsError::bad_request(format!(
+                "catalogue item '{item_name}' is not a valid manifest: {}",
+                problems.join("; ")
+            )));
+        }
         let bytes = client.fetch_bundle(&item.bundle_url).await?;
-        let computed = super::code::version_of(&bytes);
+        let computed = crate::manifest::version_with(&bytes, &manifest);
         if computed != item.version {
             return Err(RsError::bad_request(format!(
-                "bundle content hash '{computed}' does not match catalogue version \
+                "bundle and manifest hash to '{computed}', not catalogue version \
                  '{}' for '{item_name}' — refusing",
                 item.version
             )));
@@ -679,7 +729,9 @@ impl ServicesService {
             .as_ref()
             .ok_or_else(|| RsError::internal("services service has no file capability"))?
             .prefixed(super::code::CODE_PREFIX);
-        let (version, _child) = Self::store_bundle(&files, &item.name, bytes, is_js).await?;
+        let version = item.version.clone();
+        Self::store_bundle(&files, &item.name, &version, bytes, is_js).await?;
+        Self::store_manifest(&files, &item.name, &version, &manifest).await?;
         Ok(msg.response(
             http::StatusCode::CREATED,
             Some(crate::message::Body::from_json(&serde_json::json!({

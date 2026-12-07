@@ -61,16 +61,25 @@ impl ConfigLoader for Loader {
     }
 }
 
+/// The greeter item's manifest — everything but `version` and `bundleUrl`.
+fn greeter_manifest() -> Value {
+    json!({ "name": "greeter", "kind": "service", "engine": "js", "description": "a greeter" })
+}
+
+/// The version a catalogue must pin for the greeter: bundle and manifest.
+fn greeter_version() -> String {
+    rs2_core::manifest::version_with(BUNDLE, &greeter_manifest())
+}
+
 fn catalogue_doc(version: &str) -> Vec<u8> {
-    serde_json::to_vec(&json!({
-        "items": [{
-            "name": "greeter", "kind": "service", "engine": "js",
-            "version": version,
-            "bundleUrl": format!("https://{CAT_HOST}/greeter.js"),
-            "description": "a greeter",
-        }]
-    }))
-    .unwrap()
+    catalogue_doc_with(version, greeter_manifest())
+}
+
+fn catalogue_doc_with(version: &str, manifest: Value) -> Vec<u8> {
+    let mut item = manifest;
+    item["version"] = json!(version);
+    item["bundleUrl"] = json!(format!("https://{CAT_HOST}/greeter.js"));
+    serde_json::to_vec(&json!({ "items": [item] })).unwrap()
 }
 
 fn build(
@@ -111,7 +120,7 @@ async fn body_json(resp: &mut Message) -> Value {
 #[tokio::test]
 async fn list_available_and_install_from_catalogue() {
     let dir = tempfile::tempdir().unwrap();
-    let version = rs2_core::services::code::version_of(BUNDLE);
+    let version = greeter_version();
     let mut responses = HashMap::new();
     responses.insert(
         format!("https://{CAT_HOST}/cat.json"),
@@ -219,7 +228,7 @@ async fn install_rejects_non_allowlisted_host() {
 #[tokio::test]
 async fn install_rejects_content_hash_mismatch() {
     let dir = tempfile::tempdir().unwrap();
-    let wrong = "0123456789abcdef"; // not the real version_of(BUNDLE)
+    let wrong = "0123456789abcdef"; // not the real greeter_version()
     let mut responses = HashMap::new();
     responses.insert(
         format!("https://{CAT_HOST}/cat.json"),
@@ -245,6 +254,44 @@ async fn install_rejects_content_hash_mismatch() {
         )
         .await;
     assert_eq!(resp.status, Some(StatusCode::BAD_REQUEST)); // hash pin refuses
+}
+
+/// The version pins the manifest too: a mirror that serves the right bundle
+/// under a loosened contract (here, an extra endpoint) is refused.
+#[tokio::test]
+async fn install_rejects_a_swapped_manifest() {
+    let dir = tempfile::tempdir().unwrap();
+    let version = greeter_version();
+    let mut swapped = greeter_manifest();
+    swapped["paths"] = json!({ "/admin": { "POST": {} } });
+    let mut responses = HashMap::new();
+    responses.insert(
+        format!("https://{CAT_HOST}/cat.json"),
+        (
+            200,
+            catalogue_doc_with(&version, swapped),
+            "application/json".into(),
+        ),
+    );
+    responses.insert(
+        format!("https://{CAT_HOST}/greeter.js"),
+        (200, BUNDLE.to_vec(), "application/javascript".into()),
+    );
+    let catalogues = json!([{ "name": "main", "url": format!("https://{CAT_HOST}/cat.json") }]);
+    let rt = build(
+        dir.path(),
+        catalogues,
+        vec![CAT_HOST.to_string()],
+        responses,
+    );
+    let resp = rt
+        .handle(
+            req(Method::POST, "/admin/catalogue/install").with_json(&json!({
+                "catalogue": "main", "name": "greeter", "version": version,
+            })),
+        )
+        .await;
+    assert_eq!(resp.status, Some(StatusCode::BAD_REQUEST));
 }
 
 #[tokio::test]
