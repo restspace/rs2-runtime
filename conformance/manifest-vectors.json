@@ -1,0 +1,66 @@
+{
+  "$comment": "Code-module manifest vectors (docs/agents/code-manifest.md). Read by rs2-core/tests/manifest_vectors.rs and rs2-worker/test/manifest.test.ts: both hosts must route, accept/reject and hash these identically.",
+  "manifest": {
+    "name": "orders-svc",
+    "kind": "service",
+    "engine": "js",
+    "capabilities": { "orders": { "type": "prefix" }, "stripe": { "type": "httpOut", "optional": true } },
+    "paths": {
+      "/": { "GET": {} },
+      "/stats": { "GET": { "params": { "type": "object", "properties": { "since": { "type": "string" } } } } },
+      "/orders/": { "pattern": "store", "facets": ["patch"], "schema": { "type": "object", "required": ["total"] } },
+      "/orders/{id}/refund": { "POST": { "inputSchema": { "type": "object", "properties": { "amount": { "type": "number", "minimum": 0.5 } } } } },
+      "/orders/special/refund": { "POST": { "effect": "idempotent" } },
+      "/{tenant}/report": { "GET": {}, "DELETE": {} },
+      "/acme/{kind}": { "GET": {} },
+      "/users/{u}/files/": { "pattern": "store" },
+      "/catalog/": { "pattern": "store-view", "containers": true, "schema": "dynamic" }
+    }
+  },
+  "routes": [
+    { "path": "/", "template": "/", "params": {} },
+    { "path": "/stats", "template": "/stats", "params": {} },
+    { "path": "/stats/", "template": null },
+    { "path": "/orders", "template": "/orders/", "params": {} },
+    { "path": "/orders/", "template": "/orders/", "params": {} },
+    { "path": "/orders/abc", "template": "/orders/", "params": {} },
+    { "path": "/orders/a/b/c", "template": "/orders/", "params": {} },
+    { "path": "/orders/abc/refund", "template": "/orders/{id}/refund", "params": { "id": "abc" } },
+    { "path": "/orders/a%20b/refund", "template": "/orders/{id}/refund", "params": { "id": "a b" } },
+    { "path": "/orders/special/refund", "template": "/orders/special/refund", "params": {} },
+    { "path": "/acme/report", "template": "/acme/{kind}", "params": { "kind": "report" } },
+    { "path": "/other/report", "template": "/{tenant}/report", "params": { "tenant": "other" } },
+    { "path": "/users/u1/files/x/y.txt", "template": "/users/{u}/files/", "params": { "u": "u1" } },
+    { "path": "/users/u1", "template": null },
+    { "path": "/catalog/shoes/.schema.json", "template": "/catalog/", "params": {} },
+    { "path": "/nope", "template": null }
+  ],
+  "allow": [
+    { "template": "/{tenant}/report", "methods": ["GET", "HEAD", "DELETE", "OPTIONS"] },
+    { "template": "/orders/special/refund", "methods": ["POST", "OPTIONS"] }
+  ],
+  "invalid": [
+    { "why": "same shape", "paths": { "/a/{x}": { "GET": {} }, "/a/{y}": { "POST": {} } } },
+    { "why": "store node without trailing slash", "paths": { "/a": { "pattern": "store" } } },
+    { "why": "trailing slash without pattern", "paths": { "/a/": { "GET": {} } } },
+    { "why": "partial-segment param", "paths": { "/a{x}": { "GET": {} } } },
+    { "why": "repeated param", "paths": { "/a/{x}/{x}": { "GET": {} } } },
+    { "why": "bad param name", "paths": { "/a/{1x}": { "GET": {} } } },
+    { "why": "no methods", "paths": { "/a": {} } },
+    { "why": "unknown method", "paths": { "/a": { "TRACE": {} } } },
+    { "why": "unknown store pattern", "paths": { "/a/": { "pattern": "api" } } },
+    { "why": "containers with static schema", "paths": { "/c/": { "pattern": "store", "containers": true, "schema": {} } } },
+    { "why": "GET with inputSchema", "paths": { "/a": { "GET": { "inputSchema": {} } } } },
+    { "why": "POST with params", "paths": { "/a": { "POST": { "params": {} } } } },
+    { "why": "bad effect", "paths": { "/a": { "POST": { "effect": "safe" } } } },
+    { "why": "path without leading slash", "paths": { "a": { "GET": {} } } },
+    { "why": "uncompilable schema", "paths": { "/a": { "POST": { "inputSchema": { "type": 12 } } } } },
+    { "why": "adapter with paths", "kind": "adapter", "paths": { "/a": { "GET": {} } } },
+    { "why": "unknown top-level key", "extra": { "endpoints": [] } },
+    { "why": "unknown capability type", "extra": { "capabilities": { "x": { "type": "ftp" } } } }
+  ],
+  "versions": [
+    { "bundle": "export default () => 1;", "manifest": { "name": "v", "kind": "service", "engine": "js", "paths": { "/a": { "POST": { "inputSchema": { "type": "number", "minimum": 1.0, "maximum": 2.5 } } } } }, "version": "042de2c94acb10c7" },
+    { "bundle": "export default () => 1;", "manifest": { "engine": "js", "kind": "service", "name": "v", "paths": { "/a": { "POST": { "inputSchema": { "maximum": 2.5, "minimum": 1, "type": "number" } } } } }, "version": "042de2c94acb10c7" }
+  ]
+}

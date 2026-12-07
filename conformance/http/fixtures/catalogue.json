@@ -271,6 +271,193 @@
     "title": "MountBaseConfig",
     "type": "object"
   },
+  "manifestSchema": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false,
+    "definitions": {
+      "endpoint": {
+        "additionalProperties": false,
+        "properties": {
+          "DELETE": {
+            "$ref": "#/definitions/operation"
+          },
+          "GET": {
+            "$ref": "#/definitions/operation"
+          },
+          "PATCH": {
+            "$ref": "#/definitions/operation"
+          },
+          "POST": {
+            "$ref": "#/definitions/operation"
+          },
+          "PUT": {
+            "$ref": "#/definitions/operation"
+          },
+          "description": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "operation": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "effect": {
+            "enum": [
+              "pure",
+              "idempotent",
+              "unsafe"
+            ]
+          },
+          "inputSchema": {
+            "type": [
+              "object",
+              "boolean"
+            ]
+          },
+          "outputSchema": {
+            "type": [
+              "object",
+              "boolean"
+            ]
+          },
+          "params": {
+            "type": "object"
+          },
+          "requestMediaType": {
+            "type": "string"
+          },
+          "responseMediaType": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "storeNode": {
+        "additionalProperties": false,
+        "properties": {
+          "containers": {
+            "type": "boolean"
+          },
+          "description": {
+            "type": "string"
+          },
+          "facets": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "pattern": {
+            "enum": [
+              "store",
+              "store-transform",
+              "store-view"
+            ]
+          },
+          "schema": {
+            "anyOf": [
+              {
+                "type": "object"
+              },
+              {
+                "const": "dynamic"
+              }
+            ]
+          }
+        },
+        "required": [
+          "pattern"
+        ],
+        "type": "object"
+      }
+    },
+    "properties": {
+      "adapterKind": {
+        "enum": [
+          "data",
+          "file",
+          "query",
+          "message"
+        ]
+      },
+      "capabilities": {
+        "additionalProperties": {
+          "additionalProperties": false,
+          "properties": {
+            "description": {
+              "type": "string"
+            },
+            "optional": {
+              "type": "boolean"
+            },
+            "type": {
+              "enum": [
+                "prefix",
+                "httpOut",
+                "store",
+                "socket",
+                "images"
+              ]
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        "type": "object"
+      },
+      "configSchema": {
+        "type": "object"
+      },
+      "description": {
+        "type": "string"
+      },
+      "engine": {
+        "enum": [
+          "js",
+          "wasm"
+        ]
+      },
+      "kind": {
+        "enum": [
+          "service",
+          "adapter"
+        ]
+      },
+      "name": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$",
+        "type": "string"
+      },
+      "paths": {
+        "additionalProperties": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/storeNode"
+            },
+            {
+              "$ref": "#/definitions/endpoint"
+            }
+          ]
+        },
+        "type": "object"
+      },
+      "strict": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "name",
+      "kind",
+      "engine"
+    ],
+    "title": "RS2 code-module manifest",
+    "type": "object"
+  },
   "services": [
     {
       "configSchema": {

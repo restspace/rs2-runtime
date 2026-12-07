@@ -33,6 +33,7 @@ pub mod idempotency;
 pub mod infra;
 pub mod listing;
 pub mod logging;
+pub mod manifest;
 pub mod message;
 pub(crate) mod outbound;
 pub mod path_pattern;

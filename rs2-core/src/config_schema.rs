@@ -432,7 +432,10 @@ pub fn catalogue() -> Value {
             { "name": "services",
               "description": "Self-configuration API (PRD §10.6)",
               "configSchema": schema_of::<ServicesConfig>() }
-        ]
+        ],
+        // The shape of a `code:` module's manifest (`docs/agents/code-manifest.md`),
+        // so a scaffold, the admin UI and the Worker check the same structure.
+        "manifestSchema": crate::manifest::manifest_schema()
     })
 }
 
