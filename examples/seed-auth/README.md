@@ -16,7 +16,7 @@ Running `rs2 run seed-auth.rs2` performs these steps in order:
 1. `auth enable` — generate a `jwtSecret`, set `operatorRoles: A`, mount `/auth`,
    and open a **temporary** write-open, schema-free user-store `/data` mount.
 2. `auth create-admin` — the CLI hashes the password locally (argon2id) and
-   writes `{ passwordHash, roles: "A", kind: "user" }` straight to the user
+   writes `{ passwordHash, roles: "A E U", kind: "user" }` straight to the user
    store while it's still open. (Password from `rsconfig.json`'s `login.password`
    or `RS2_ADMIN_PASSWORD`.)
 3. `login` — authenticate as the new admin. **Everything after is operator-gated.**

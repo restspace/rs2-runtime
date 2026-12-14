@@ -43,6 +43,10 @@ it first.** This file is the agent working guide.
   not in services. Service **variants are config, not forks**. Reuse is type
   composition (own a `FileService`, decorate with `PrefixedFileStore`), not
   duplication. → `architecture.md`
+- **Roles: `A` admin, `E` editor, `U` user are built-in names, but there is no
+  hierarchy; users hold theirs plus all below it** (admin `"A E U"`, editor
+  `"E U"`). Use the names for overridable defaults only, never as a requirement.
+  In `access` specs name only the lowest role (`"E"`, not `"A E"`). → manual 5.2
 - **Commit** via `.git\COMMIT_MSG_TMP` + `git commit -F` (PowerShell mangles
   `-m`); trailer `Co-Authored-By: Claude Fable 5 <noreply@anthropic.com>`; push
   only when asked. → `conventions.md`

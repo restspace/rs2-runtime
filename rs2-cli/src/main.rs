@@ -243,6 +243,10 @@ enum AuthCommand {
         /// Operator role(s), space-separated.
         #[arg(long, default_value = "A")]
         operator_roles: String,
+        /// Role(s) to grant the admin, space-separated; must include an operator
+        /// role. Default: the operator roles, plus `E U` when `A` is one of them.
+        #[arg(long)]
+        admin_roles: Option<String>,
         /// User dataset name (default `users`).
         #[arg(long)]
         user_dataset: Option<String>,
@@ -288,7 +292,7 @@ enum AuthCommand {
         #[arg(long)]
         password: Option<String>,
         /// Role(s) to grant, space-separated.
-        #[arg(long, default_value = "A")]
+        #[arg(long, default_value = rs2_core::services::auth::DEFAULT_ADMIN_ROLES)]
         roles: String,
         /// User-store mount path (default `/data`).
         #[arg(long, value_parser = server_path::parse)]
@@ -395,6 +399,7 @@ fn dispatch(command: Command) -> Result<(), String> {
                 admin_email,
                 admin_password,
                 operator_roles,
+                admin_roles,
                 user_dataset,
                 data_mount,
                 host,
@@ -404,6 +409,7 @@ fn dispatch(command: Command) -> Result<(), String> {
                 &admin_email,
                 admin_password.as_deref(),
                 &operator_roles,
+                admin_roles.as_deref(),
                 user_dataset.as_deref(),
                 data_mount.as_deref(),
                 show_secret,

@@ -179,7 +179,7 @@ async function handleAdmin(request: Request, env: Env, url: URL): Promise<Respon
           if (!validHostname(d.toLowerCase())) throw RsError.badRequest(`'${d}' is not a valid host name`);
         }
         const bootstrap = body.bootstrapAdmin;
-        let admin: [string, string] | undefined;
+        let admin: { email: string; password: string; roles?: string } | undefined;
         if (bootstrap !== undefined && bootstrap !== null) {
           if (
             !bootstrap ||
@@ -192,6 +192,10 @@ async function handleAdmin(request: Request, env: Env, url: URL): Promise<Respon
           ) {
             throw RsError.badRequest("bootstrapAdmin requires both 'email' and 'password'");
           }
+          const roles = bootstrap.roles ?? undefined;
+          if (roles !== undefined && typeof roles !== "string") {
+            throw RsError.badRequest("bootstrapAdmin 'roles' must be a space-separated string");
+          }
           const auth = config.auth;
           const jwt = auth && typeof auth === "object" && !Array.isArray(auth) ? auth.jwtSecret : undefined;
           if (typeof jwt !== "string" || jwt === "") {
@@ -199,14 +203,14 @@ async function handleAdmin(request: Request, env: Env, url: URL): Promise<Respon
               `bootstrap admin set but tenant '${name}' has no auth.jwtSecret — login can't mint tokens; add one before seeding`,
             );
           }
-          admin = [bootstrap.email, bootstrap.password];
+          admin = { email: bootstrap.email, password: bootstrap.password, roles };
         }
         const ifMatchRaw = request.headers.get("if-match");
         const ifMatch = ifMatchRaw !== null ? etagVersion(ifMatchRaw) : undefined;
         const { version, created } = await stub.putConfig(name, JSON.stringify(config), ifMatch);
         await registry(env).upsertTenant(name, domainsRaw as string[], version);
         await invalidateSnapshot();
-        if (admin) await stub.seedAdmin(name, admin[0], admin[1]);
+        if (admin) await stub.seedAdmin(name, admin.email, admin.password, admin.roles);
         return json(created ? 201 : 200, { name, version, created }, { etag: `"${version}"` });
       }
       if (request.method === "GET") {

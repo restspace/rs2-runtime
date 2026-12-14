@@ -467,6 +467,33 @@ pub fn auth_create_admin(
     Ok(())
 }
 
+/// The roles `auth init` grants its admin. Explicit ones must include an
+/// operator role, or the lockdown step would shut that admin out. Otherwise:
+/// the operator roles, plus the built-in roles below `A` when `A` is among them
+/// (a tenant with its own role names gets nothing it didn't ask for).
+fn admin_roles_for(operator_roles: &str, explicit: Option<&str>) -> Result<String, String> {
+    let operator: Vec<&str> = operator_roles.split_whitespace().collect();
+    if let Some(explicit) = explicit {
+        let roles: Vec<&str> = explicit.split_whitespace().collect();
+        if !roles.iter().any(|r| operator.contains(r)) {
+            return Err(format!(
+                "--admin-roles \"{explicit}\" includes none of the operator roles \"{operator_roles}\" — \
+                 the new admin could not manage the node"
+            ));
+        }
+        return Ok(roles.join(" "));
+    }
+    let mut roles = operator.clone();
+    if operator.contains(&"A") {
+        for role in rs2_core::services::auth::DEFAULT_ADMIN_ROLES.split_whitespace() {
+            if !roles.contains(&role) {
+                roles.push(role);
+            }
+        }
+    }
+    Ok(roles.join(" "))
+}
+
 /// `rs2 auth init` — one-shot bootstrap on a fresh open node: enable auth,
 /// create the first admin, log in as them, then lock down the user store and
 /// the `/services` mount to the operator role. For a self-hashing user pipeline
@@ -477,10 +504,13 @@ pub fn auth_init(
     admin_email: &str,
     admin_password: Option<&str>,
     operator_roles: &str,
+    admin_roles: Option<&str>,
     user_dataset: Option<&str>,
     data_mount: Option<&str>,
     show_secret: bool,
 ) -> Result<(), String> {
+    // Before any write: a bad role set must not leave the node half set up.
+    let admin_roles = admin_roles_for(operator_roles, admin_roles)?;
     // Resolve the password once so create-admin and login use the same value.
     let loaded = config::load()?;
     let stored_pw = loaded
@@ -508,7 +538,7 @@ pub fn auth_init(
         host,
         admin_email,
         Some(&password),
-        operator_roles,
+        &admin_roles,
         data_mount,
         user_dataset,
     )?;
@@ -700,6 +730,20 @@ mod tests {
         assert!(s.bytes().all(|b| b.is_ascii_hexdigit()));
         // Practically certain to differ across calls.
         assert_ne!(generate_jwt_secret(), s);
+    }
+
+    #[test]
+    fn auth_init_admin_roles() {
+        assert_eq!(admin_roles_for("A", None).unwrap(), "A E U");
+        assert_eq!(admin_roles_for("ops A", None).unwrap(), "ops A E U");
+        // Custom role names: nothing built-in is assumed.
+        assert_eq!(admin_roles_for("owner", None).unwrap(), "owner");
+        assert_eq!(
+            admin_roles_for("owner", Some("owner  staff")).unwrap(),
+            "owner staff"
+        );
+        assert!(admin_roles_for("owner", Some("A E U")).is_err());
+        assert!(admin_roles_for("A", Some("")).is_err());
     }
 
     #[test]

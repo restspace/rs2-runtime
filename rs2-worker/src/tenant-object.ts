@@ -67,7 +67,7 @@ import type { Adapters } from "./runtime/tenant-build";
 import { limitsFromJson } from "./runtime/wrapper";
 import type { LimitTable } from "./runtime/wrapper";
 import { HttpCatalogueClient } from "./services/catalogue";
-import { hashPassword } from "./services/auth";
+import { DEFAULT_ADMIN_ROLES, hashPassword } from "./services/auth";
 
 const SCHEDULE_SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS schedule_claims (
@@ -412,7 +412,8 @@ export class TenantObject extends DurableObject<Env> {
   }
 
   /// Seed the bootstrap admin **if absent** exactly as `seed_bootstrap_admin`.
-  async seedAdmin(tenant: string, email: string, password: string): Promise<"seeded" | "present"> {
+  /// Blank or absent `roles` mean the built-in default.
+  async seedAdmin(tenant: string, email: string, password: string, roles?: string): Promise<"seeded" | "present"> {
     this.assertSelf(tenant);
     const raw = await this.loadRaw();
     if (!raw) throw RsError.notFound(`unknown tenant '${tenant}'`);
@@ -432,7 +433,11 @@ export class TenantObject extends DurableObject<Env> {
     } catch (e) {
       if (!(e instanceof RsError) || e.status !== 404) throw e;
     }
-    await data.put(tenant, dataset, email, { passwordHash: await hashPassword(password), roles: "A", kind: "user" });
+    await data.put(tenant, dataset, email, {
+      passwordHash: await hashPassword(password),
+      roles: roles?.trim() || DEFAULT_ADMIN_ROLES,
+      kind: "user",
+    });
     return "seeded";
   }
 

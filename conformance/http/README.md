@@ -66,7 +66,7 @@ for `RS2_BASE_URL`).
 | `RS2_BASE_URL` | `http://127.0.0.1:$RS2_PORT` | Where the host listens |
 | `RS2_HOST` | host of `RS2_BASE_URL` | Sent as `Host` (and used as the CORS same-origin host) |
 | `RS2_TENANT` | `conf` | Tenant name expected in problem bodies |
-| `RS2_ADMIN_EMAIL` / `RS2_ADMIN_PASSWORD` | `admin@conf.test` / `conf-admin-pw` | The fixture tenant's bootstrap admin (role `A`) — must match what the host was started with |
+| `RS2_ADMIN_EMAIL` / `RS2_ADMIN_PASSWORD` | `admin@conf.test` / `conf-admin-pw` | The fixture tenant's bootstrap admin (default roles, `A E U`) — must match what the host was started with |
 | `RS2_ADMIN_TOKEN` | — | Worker only: gates `globalSetup` seeding through `/admin/tenants` |
 | `RS2_HOST_KIND` | `rust` | `rust` \| `cloudflare` — selects the allowed-divergence table (`src/divergences.ts`) |
 | `RS2_CODE_BUNDLE` | `fixtures/echo.js` | The JS echo bundle used by code-mount cases |

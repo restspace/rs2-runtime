@@ -12,7 +12,7 @@
 #    a temporary user-store /data mount (write-open, schema-free) for step 2.
 auth enable --operator-roles A
 
-# 2. Create the first admin (role A). The CLI hashes the password locally and
+# 2. Create the first admin (roles A E U). The CLI hashes the password locally and
 #    writes the record straight to the user store while it's still open. Password
 #    comes from rsconfig.json's login.password (or RS2_ADMIN_PASSWORD).
 auth create-admin --email admin@demo.local

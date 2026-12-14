@@ -191,7 +191,7 @@ describe("POST /auth/login", () => {
     expect(header).toBe('{"alg":"HS512","typ":"JWT"}');
     expect(Object.keys(claims).sort()).toEqual(["exp", "iat", "kind", "roles", "sub"]);
     expect(claims.sub).toBe(env().adminEmail);
-    expect(claims.roles, "bootstrap admin holds A").toBe("A");
+    expect(claims.roles, "bootstrap admin holds every built-in role").toBe("A E U");
     expect(claims.kind).toBe("user");
     expect(claims.exp).toBe(exp);
     expect(claims.exp - claims.iat).toBe(SESSION_SECS);
@@ -254,7 +254,7 @@ describe("POST /auth/login", () => {
 describe("GET /auth/user", () => {
   test("reflects the verified principal from a bearer or the rs-auth cookie", async () => {
     const { token } = await loginToken(env().adminEmail, env().adminPassword);
-    const expected = { id: env().adminEmail, roles: ["A"], kind: "user" };
+    const expected = { id: env().adminEmail, roles: ["A", "E", "U"], kind: "user" };
 
     const bearer = await anon.get("/auth/user", { token });
     expect(bearer.status, bearer.describe()).toBe(200);

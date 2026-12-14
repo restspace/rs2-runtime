@@ -55,8 +55,9 @@ struct ServerConfig {
     #[serde(default)]
     catalogue_hosts: Vec<String>,
     /// Optional admin seeded at startup so a locked-down `services` mount has
-    /// an `A`-role principal to manage it (single-tenant). The env vars
-    /// `RS2_ADMIN_EMAIL`/`RS2_ADMIN_PASSWORD` override these on-disk values.
+    /// an operator principal to manage it (single-tenant). The env vars
+    /// `RS2_ADMIN_EMAIL`/`RS2_ADMIN_PASSWORD`/`RS2_ADMIN_ROLES` override these
+    /// on-disk values.
     #[serde(default)]
     bootstrap_admin: Option<BootstrapAdmin>,
     /// Operator infras (PRD §9.1): named partial adapter configs (with baked-in
@@ -161,9 +162,10 @@ impl LimitsConfig {
     }
 }
 
-/// Bootstrap admin credentials (PRD §10.5). Env vars
-/// `RS2_ADMIN_EMAIL`/`RS2_ADMIN_PASSWORD` take precedence over these; prefer
-/// env for the password so it never lands in the config file at rest.
+/// Bootstrap admin (PRD §10.5). Env vars
+/// `RS2_ADMIN_EMAIL`/`RS2_ADMIN_PASSWORD`/`RS2_ADMIN_ROLES` take precedence over
+/// these; prefer env for the password so it never lands in the config file at
+/// rest.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct BootstrapAdmin {
@@ -171,6 +173,22 @@ struct BootstrapAdmin {
     email: Option<String>,
     #[serde(default)]
     password: Option<String>,
+    /// Space-separated roles; absent or blank ⇒ `DEFAULT_ADMIN_ROLES`. A tenant
+    /// with its own role names sets this, including one of its `operatorRoles`.
+    #[serde(default)]
+    roles: Option<String>,
+}
+
+/// The roles to seed: env over config over the built-in default, where a blank
+/// value counts as unset.
+fn bootstrap_roles(env: Option<String>, configured: Option<&str>) -> String {
+    [env.as_deref(), configured]
+        .into_iter()
+        .flatten()
+        .map(str::trim)
+        .find(|s| !s.is_empty())
+        .unwrap_or(rs2_core::services::auth::DEFAULT_ADMIN_ROLES)
+        .to_string()
 }
 
 /// Node logging configuration. Absent ⇒ file sink at `./logs`, Info floor.
@@ -772,6 +790,11 @@ async fn seed_bootstrap_admin(
         }
     };
 
+    let roles = bootstrap_roles(
+        std::env::var("RS2_ADMIN_ROLES").ok(),
+        bootstrap.and_then(|b| b.roles.as_deref()),
+    );
+
     let tenant = match tenancy {
         Tenancy::Single { tenant } => tenant.clone(),
         Tenancy::Multi { .. } => {
@@ -814,12 +837,12 @@ async fn seed_bootstrap_admin(
     }
     let record = serde_json::json!({
         "passwordHash": rs2_core::services::auth::hash_password(&password)?,
-        "roles": "A",
+        "roles": roles,
         "kind": "user",
     });
     data.put(&tenant, &dataset, &email, record).await?;
     println!(
-        "seeded bootstrap admin '{email}' (role A) into dataset '{dataset}' of tenant '{tenant}'"
+        "seeded bootstrap admin '{email}' (roles: {roles}) into dataset '{dataset}' of tenant '{tenant}'"
     );
     Ok(())
 }
@@ -1023,7 +1046,7 @@ mod tests {
 
     use rs2_core::wrapper::LimitTable;
 
-    use super::{constant_time_eq, ServerConfig, TenancyConfig};
+    use super::{bootstrap_roles, constant_time_eq, ServerConfig, TenancyConfig};
 
     /// The documented multi-tenant config shape (manual 10.2, deploy runbook)
     /// uses camelCase `domainMap`/`mainDomain`. Both fields are optional, so a
@@ -1097,6 +1120,24 @@ mod tests {
             r#"{ "tenancy": { "mode": "single", "tenant": "main" }, "limits": { "outboundCallz": 45 } }"#,
         );
         assert!(typo.is_err(), "an unknown limit name must fail startup");
+    }
+
+    #[test]
+    fn bootstrap_admin_roles_resolve_env_then_config_then_default() {
+        let config: ServerConfig = serde_json::from_str(
+            r#"{ "tenancy": { "mode": "single", "tenant": "main" },
+                 "bootstrapAdmin": { "email": "a@b.c", "roles": "owner staff" } }"#,
+        )
+        .unwrap();
+        let admin = config.bootstrap_admin.unwrap();
+        let configured = admin.roles.as_deref();
+
+        assert_eq!(bootstrap_roles(None, None), "A E U");
+        assert_eq!(bootstrap_roles(None, configured), "owner staff");
+        assert_eq!(bootstrap_roles(Some("root".into()), configured), "root");
+        // Blank is unset: a role-less admin could never manage the tenant.
+        assert_eq!(bootstrap_roles(None, Some("  ")), "A E U");
+        assert_eq!(bootstrap_roles(Some("".into()), configured), "owner staff");
     }
 
     #[test]

@@ -233,7 +233,7 @@ problem+json with `tenant: "-"`.
 | Verb/path | Body | Result |
 |---|---|---|
 | `GET /admin/tenants` | — | `{"tenants":[{"name","domains":[…],"configVersion"}]}` |
-| `PUT /admin/tenants/<name>` | `{"config": <tenant config>, "domains": ["api.acme.com"], "bootstrapAdmin": {"email","password"}?}` | Validates the name (`/`, `\`, `.` → 400 `invalid tenant name`), dry-builds the config (same errors as `PUT /raw`), writes it into the tenant DO, registers domains in the registry, seeds the admin **if absent** exactly as `seed_bootstrap_admin` (`{passwordHash, roles:"A", kind:"user"}` into `auth.userDataset`; requires `auth.jwtSecret` → 400 otherwise). 201 created / 200 replaced, `ETag` |
+| `PUT /admin/tenants/<name>` | `{"config": <tenant config>, "domains": ["api.acme.com"], "bootstrapAdmin": {"email","password","roles"?}?}` | Validates the name (`/`, `\`, `.` → 400 `invalid tenant name`), dry-builds the config (same errors as `PUT /raw`), writes it into the tenant DO, registers domains in the registry, seeds the admin **if absent** exactly as `seed_bootstrap_admin` (`{passwordHash, roles, kind:"user"}`, `roles` a space-separated string defaulting to `"A E U"`, into `auth.userDataset`; requires `auth.jwtSecret` → 400 otherwise). 201 created / 200 replaced, `ETag` |
 | `GET /admin/tenants/<name>` | — | The raw config, redacted like `/services/raw` |
 | `DELETE /admin/tenants/<name>?confirm=<name>` | — | Removes registry entries and **deletes the DO's storage** (`storage.deleteAll()`); R2 objects under `<name>/` are **not** deleted (409 without `confirm`) |
 | `GET /admin/domains` | — | `{"domains":[{"host","tenant","status":"active"|"pending"}]}`, sorted. Live mappings and unproven claims side by side |
@@ -775,7 +775,7 @@ contract.
 | `RS2_BASE_URL` | e.g. `http://127.0.0.1:3100` or `http://127.0.0.1:8787` |
 | `RS2_HOST` | value sent as `Host` (and used as the CORS same-origin host); default from the URL |
 | `RS2_TENANT` | tenant name expected in problem bodies; default `conf` |
-| `RS2_ADMIN_EMAIL`, `RS2_ADMIN_PASSWORD` | the bootstrap admin of the fixture tenant (role `A`) |
+| `RS2_ADMIN_EMAIL`, `RS2_ADMIN_PASSWORD` | the bootstrap admin of the fixture tenant (default roles, `A E U`) |
 | `RS2_ADMIN_TOKEN` | Worker only: enables `globalSetup` seeding through `/admin/tenants` |
 | `RS2_HOST_KIND` | `rust` \| `cloudflare` — selects the allowed-divergence table (§A) |
 | `RS2_CODE_BUNDLE` | path of the JS echo bundle (`conformance/http/fixtures/echo.js`) |

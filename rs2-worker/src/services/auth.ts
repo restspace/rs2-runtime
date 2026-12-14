@@ -207,6 +207,10 @@ export async function principalFromToken(msg: Message, secret: string): Promise<
   return (await verifiedToken(msg, secret))?.principal;
 }
 
+/// Roles a newly seeded administrator is given (port of `DEFAULT_ADMIN_ROLES`).
+/// Only a default for seeding — nothing may assume a principal has these.
+export const DEFAULT_ADMIN_ROLES = "A E U";
+
 /// Hash a password with argon2id (PHC output, `m=19456,t=2,p=1`).
 export async function hashPassword(password: string): Promise<string> {
   const salt = crypto.getRandomValues(new Uint8Array(16));

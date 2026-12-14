@@ -409,7 +409,7 @@ sudo chmod 600 /etc/rs2/tenants/*.json
 ### Seed each tenant's admin
 
 `bootstrapAdmin` is single-tenant only (ignored in multi-tenant mode) — seed each
-tenant's first `A` user out of band: temporarily run the node single-tenant with
+tenant's first admin (roles `A E U`) out of band: temporarily run the node single-tenant with
 `RS2_ADMIN_EMAIL`/`RS2_ADMIN_PASSWORD` to mint it, or use the `rs2` CLI against
 each tenant's `/auth` + `/data`. Don't store passwords in config files.
 

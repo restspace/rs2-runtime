@@ -28,6 +28,12 @@ type HmacSha512 = Hmac<Sha512>;
 
 const B64: base64::engine::GeneralPurpose = base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
+/// Roles a newly seeded administrator is given. `A` (admin), `E` (editor) and
+/// `U` (user) are the built-in role names; authorization itself knows no
+/// hierarchy, so an admin holds every role below it explicitly (manual 5.2).
+/// Only a *default* for seeding — nothing may assume a principal has these.
+pub const DEFAULT_ADMIN_ROLES: &str = "A E U";
+
 /// Tenant auth settings (the tenant config's `auth` object).
 #[derive(Debug, Clone, serde::Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", default)]
