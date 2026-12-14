@@ -318,6 +318,33 @@ impl AuthService {
         Ok((sign(&claims, &self.settings.jwt_secret)?, exp))
     }
 
+    /// What a token for this user record asserts: roles (space-joined), kind,
+    /// and the `jwtUserProps` extra claims.
+    fn authority_of(
+        &self,
+        user: &serde_json::Value,
+    ) -> (String, String, serde_json::Map<String, serde_json::Value>) {
+        let roles = match user.get("roles") {
+            Some(serde_json::Value::String(s)) => s.clone(),
+            Some(serde_json::Value::Array(a)) => a
+                .iter()
+                .filter_map(|v| v.as_str())
+                .collect::<Vec<_>>()
+                .join(" "),
+            _ => "U".to_string(),
+        };
+        let kind = user.get("kind").and_then(|v| v.as_str()).unwrap_or("user");
+        let mut extra = serde_json::Map::new();
+        for prop in &self.settings.jwt_user_props {
+            if let Some(v) = user.get(prop) {
+                if !v.is_null() {
+                    extra.insert(prop.clone(), v.clone());
+                }
+            }
+        }
+        (roles, kind.to_string(), extra)
+    }
+
     /// v1's login-origin allowlist: when configured, cross-origin browser
     /// calls to login/refresh must come from a listed origin.
     fn check_login_origin(&self, msg: &Message) -> Result<(), RsError> {
@@ -422,31 +449,20 @@ impl AuthService {
         }
         self.clear_failures(&email);
 
-        let roles = match user.get("roles") {
-            Some(serde_json::Value::String(s)) => s.clone(),
-            Some(serde_json::Value::Array(a)) => a
-                .iter()
-                .filter_map(|v| v.as_str())
-                .collect::<Vec<_>>()
-                .join(" "),
-            _ => "U".to_string(),
-        };
-        let kind = user.get("kind").and_then(|v| v.as_str()).unwrap_or("user");
-        let mut extra = serde_json::Map::new();
-        for prop in &self.settings.jwt_user_props {
-            if let Some(v) = user.get(prop) {
-                if !v.is_null() {
-                    extra.insert(prop.clone(), v.clone());
-                }
-            }
-        }
-        let (token, exp) = self.issue(&email, &roles, kind, extra)?;
+        let (roles, kind, extra) = self.authority_of(&user);
+        let (token, exp) = self.issue(&email, &roles, &kind, extra)?;
         Ok(self.token_response(&msg, ctx, &token, exp))
     }
 
     /// Sliding refresh: a valid token past 50% of its session re-issues
-    /// (PRD §10.5).
-    fn refresh(&self, msg: Message, ctx: &ServiceContext) -> Result<Message, RsError> {
+    /// (PRD §10.5), provided the user record still asserts exactly what the
+    /// token does. Otherwise an active client would keep a deleted account or
+    /// revoked role alive forever.
+    ///
+    /// A changed record is refused, never adopted: a token doesn't say which
+    /// `userDataset` it came from, so adopting would let an account in one
+    /// dataset pick up the roles of a namesake in another mount's.
+    async fn refresh(&self, msg: Message, ctx: &ServiceContext) -> Result<Message, RsError> {
         self.check_login_origin(&msg)?;
         let token =
             extract_token(&msg).ok_or_else(|| RsError::unauthorized("refresh requires a token"))?;
@@ -456,6 +472,35 @@ impl AuthService {
         if now < halfway {
             // Not yet refreshable: return the existing token unchanged.
             return Ok(msg.ok_json(&serde_json::json!({ "token": token, "exp": claims.exp })));
+        }
+        let data = ctx
+            .data
+            .as_ref()
+            .ok_or_else(|| RsError::internal("auth service has no data capability"))?;
+        let current = match data.get(&self.settings.user_dataset, &claims.sub).await {
+            Ok(user) => Some(self.authority_of(&user)),
+            Err(e) if e.status == 404 || e.status == 400 => None,
+            // The store failing says nothing about the account.
+            Err(e) => return Err(e),
+        };
+        let role_set = |s: &str| {
+            s.split_whitespace()
+                .map(String::from)
+                .collect::<std::collections::BTreeSet<_>>()
+        };
+        let unchanged = current.is_some_and(|(roles, kind, extra)| {
+            role_set(&roles) == role_set(&claims.roles)
+                && kind == claims.kind
+                && extra == claims.extra
+        });
+        if !unchanged {
+            ctx.logger.at(&msg.trace).warn(format!(
+                "refresh refused for '{}' (account removed or changed)",
+                claims.sub
+            ));
+            return Err(RsError::unauthorized(
+                "the account has changed since sign-in; sign in again",
+            ));
         }
         let (token, exp) = self.issue(
             &claims.sub,
@@ -489,7 +534,7 @@ impl Service for AuthService {
         let segments: Vec<&str> = segments.iter().map(|s| s.as_str()).collect();
         match (&msg.method, segments.as_slice()) {
             (&http::Method::POST, ["login"]) => self.login(msg, ctx).await,
-            (&http::Method::POST, ["refresh"]) => self.refresh(msg, ctx),
+            (&http::Method::POST, ["refresh"]) => self.refresh(msg, ctx).await,
             (&http::Method::POST, ["logout"]) => Ok(self.logout(msg)),
             (&http::Method::GET, ["user"]) => match &msg.principal {
                 Some(p) => {

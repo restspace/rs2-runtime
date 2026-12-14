@@ -12,6 +12,7 @@ import type { Json, JsonObject } from "../runtime/error";
 import type { Message, Principal } from "../runtime/message";
 import { BEARER_SUBPROTOCOL_PREFIX, isWebSocketUpgrade, offeredSubprotocols } from "../runtime/sockets";
 import type { AuthOutcome, Authenticator } from "../runtime/authn";
+import { canonical } from "../runtime/manifest";
 import { isSameOrigin, originMatches } from "../runtime/wrapper";
 import type { Service, ServiceContext } from "./context";
 
@@ -305,6 +306,22 @@ export class AuthService implements Service, Authenticator {
     return resp;
   }
 
+  /// What a token for this user record asserts (Rust `authority_of`).
+  private authorityOf(user: Json): { roles: string; kind: string; extra: JsonObject } {
+    const u = user && typeof user === "object" && !Array.isArray(user) ? user : {};
+    let roles: string;
+    if (typeof u.roles === "string") roles = u.roles;
+    else if (Array.isArray(u.roles)) roles = u.roles.filter((r): r is string => typeof r === "string").join(" ");
+    else roles = "U";
+    const kind = typeof u.kind === "string" ? u.kind : "user";
+    const extra: JsonObject = {};
+    for (const prop of this.settings.jwtUserProps) {
+      const v = u[prop];
+      if (v !== undefined && v !== null) extra[prop] = v;
+    }
+    return { roles, kind, extra };
+  }
+
   private async login(msg: Message, ctx: ServiceContext): Promise<Message> {
     this.checkLoginOrigin(msg);
     if (!msg.body) throw RsError.badRequest("login requires a JSON body");
@@ -333,20 +350,14 @@ export class AuthService implements Service, Authenticator {
       throw RsError.unauthorized("invalid credentials");
     }
     this.lockouts.delete(email);
-    let roles: string;
-    if (typeof u.roles === "string") roles = u.roles;
-    else if (Array.isArray(u.roles)) roles = u.roles.filter((r): r is string => typeof r === "string").join(" ");
-    else roles = "U";
-    const kind = typeof u.kind === "string" ? u.kind : "user";
-    const extra: JsonObject = {};
-    for (const prop of this.settings.jwtUserProps) {
-      const v = u[prop];
-      if (v !== undefined && v !== null) extra[prop] = v;
-    }
+    const { roles, kind, extra } = this.authorityOf(user);
     const [token, exp] = await this.issue(email, roles, kind, extra);
     return this.tokenResponse(msg, ctx, token, exp);
   }
 
+  /// Re-issues past halfway only while the user record still asserts exactly
+  /// what the token does; a changed record is refused, never adopted, because a
+  /// token doesn't say which `userDataset` it came from (Rust `refresh`).
   private async refresh(msg: Message, ctx: ServiceContext): Promise<Message> {
     this.checkLoginOrigin(msg);
     const token = extractToken(msg);
@@ -355,6 +366,25 @@ export class AuthService implements Service, Authenticator {
     const now = nowSecs();
     const halfway = claims.iat + Math.floor((claims.exp - claims.iat) / 2);
     if (now < halfway) return msg.okJson({ token, exp: claims.exp });
+    const data = ctx.data;
+    if (!data) throw RsError.internal("auth service has no data capability");
+    let current: { roles: string; kind: string; extra: JsonObject } | undefined;
+    try {
+      current = this.authorityOf(await data.get(this.settings.userDataset, claims.sub));
+    } catch (e) {
+      // The store failing says nothing about the account.
+      if (!(e instanceof RsError) || (e.status !== 404 && e.status !== 400)) throw e;
+    }
+    const roleSet = (s: string): string => [...new Set(s.split(/\s+/).filter((r) => r !== ""))].sort().join(" ");
+    const unchanged =
+      current !== undefined &&
+      roleSet(current.roles) === roleSet(claims.roles) &&
+      current.kind === claims.kind &&
+      canonical(current.extra) === canonical(claims.extra);
+    if (!unchanged) {
+      ctx.logger.warn(msg.trace, `refresh refused for '${claims.sub}' (account removed or changed)`);
+      throw RsError.unauthorized("the account has changed since sign-in; sign in again");
+    }
     const [fresh, exp] = await this.issue(claims.sub, claims.roles, claims.kind, claims.extra);
     return this.tokenResponse(msg, ctx, fresh, exp);
   }

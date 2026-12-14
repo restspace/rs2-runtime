@@ -38,6 +38,8 @@ const HASHES: HashEntry[] = JSON.parse(readFileSync(resolve(PACKAGE_ROOT, "fixtu
 const RUST_HASH = HASHES.find((h) => h.mintedBy === "rust")!;
 
 const DEV = { email: "dev@conf.test", password: "dev-pw" };
+/** DEV's `jwtUserProps` fields, as its record holds them and its token carries them. */
+const DEV_EXTRA = { team: "blue", id: "spoof" };
 const MULTI = { email: "multi@conf.test", password: "multi-pw" };
 const NOTEAM = { email: "noteam@conf.test", password: "noteam-pw" };
 const LOCK = { email: "lock@conf.test", password: "lock-pw" };
@@ -79,7 +81,7 @@ beforeAll(async () => {
     { auth: { jwtSecret: SECRET, userDataset: "users", jwtUserProps: ["team", "id"] } },
   );
   await seed.createPrincipals([
-    { ...DEV, roles: "U", extra: { team: "blue", id: "spoof" } },
+    { ...DEV, roles: "U", extra: DEV_EXTRA },
     { ...MULTI, roles: ["U", "E"] },
     { ...NOTEAM, roles: "U" },
     { ...LOCK, roles: "U" },
@@ -359,7 +361,7 @@ describe("POST /auth/refresh — the halfway rule", () => {
 
   test("past halfway a new token is issued with the same sub/roles/kind/extra and a fresh cookie", async () => {
     const now = nowSecs();
-    const old = mint({ sub: DEV.email, roles: "U E", kind: "agent", iat: now - 3000, exp: now + 600, extra: { team: "blue" } });
+    const old = mint({ sub: DEV.email, roles: "U", iat: now - 3000, exp: now + 600, extra: DEV_EXTRA });
     const res = await anon.post("/auth/refresh", { token: old });
     expect(res.status, res.describe()).toBe(200);
     const body = res.json<{ token: string; exp: number }>();
@@ -368,14 +370,14 @@ describe("POST /auth/refresh — the halfway rule", () => {
     expect(body.exp).toBeLessThanOrEqual(nowSecs() + SESSION_SECS + 5);
     const { claims } = decodeToken(body.token);
     expect(claims.sub).toBe(DEV.email);
-    expect(claims.roles).toBe("U E");
-    expect(claims.kind).toBe("agent");
-    expect(claims.extra).toEqual({ team: "blue" });
+    expect(claims.roles).toBe("U");
+    expect(claims.kind).toBe("user");
+    expect(claims.extra).toEqual(DEV_EXTRA);
     expect(claims.exp - claims.iat).toBe(SESSION_SECS);
     expect(setCookies(res)).toEqual([`rs-auth=${body.token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_SECS}`]);
 
     // Exactly at halfway is refreshable (`now < halfway` is the only bar).
-    const at = mint({ iat: now - 1800, exp: now + 1800 });
+    const at = mint({ sub: DEV.email, iat: now - 1800, exp: now + 1800, extra: DEV_EXTRA });
     const atRes = await anon.post("/auth/refresh", { token: at });
     expect(atRes.status, atRes.describe()).toBe(200);
     expect(atRes.json().token).not.toBe(at);
@@ -383,10 +385,48 @@ describe("POST /auth/refresh — the halfway rule", () => {
 
   test("the cookie is a credential for refresh too", async () => {
     const now = nowSecs();
-    const old = mint({ sub: MULTI.email, iat: now - 3000, exp: now + 600 });
+    // Role order is not a change: the record says ["U", "E"].
+    const old = mint({ sub: MULTI.email, roles: "E U", iat: now - 3000, exp: now + 600 });
     const res = await anon.post("/auth/refresh", { headers: { cookie: `rs-auth=${old}` } });
     expect(res.status, res.describe()).toBe(200);
     expect(res.json().token).not.toBe(old);
+  });
+
+  test("past halfway, an account that is gone or changed must sign in again", async () => {
+    const refused = "the account has changed since sign-in; sign in again";
+    const stale = (claims: Record<string, unknown>): string =>
+      mint({ iat: nowSecs() - 3000, exp: nowSecs() + 600, ...claims });
+    const refresh = (token: string, path = "/auth/refresh"): Promise<Rs2Response> => anon.post(path, { token });
+
+    // Revoked, granted, and altered: never carried over, never picked up.
+    for (const claims of [
+      { sub: MULTI.email, roles: "A E U" },
+      { sub: MULTI.email, roles: "U" },
+      { sub: MULTI.email, roles: "U E", kind: "agent" },
+      { sub: DEV.email, roles: "U", extra: { ...DEV_EXTRA, team: "red" } },
+      { sub: DEV.email, roles: "U" },
+      { sub: "never-existed@conf.test" },
+    ]) {
+      const res = await refresh(stale(claims));
+      expectProblem(res, 401, "unauthorized", refused);
+      expect(res.header("set-cookie"), JSON.stringify(claims)).toBeNull();
+    }
+
+    // The same account, before and after it is deleted.
+    await putUser("users", "leaver@conf.test", { passwordHash: RUST_HASH.passwordHash, roles: "E U" });
+    const leaver = stale({ sub: "leaver@conf.test", roles: "E U" });
+    expect((await refresh(leaver)).status).toBe(200);
+    expect((await admin.delete(`/data/users/${seg("leaver@conf.test")}`)).status).toBe(204);
+    expectProblem(await refresh(leaver), 401, "unauthorized", refused);
+
+    // /auth2 reads another dataset with the same key: a namesake's roles there
+    // must not be handed to this account.
+    await putUser("agents", MULTI.email, { passwordHash: RUST_HASH.passwordHash, roles: "A E U" });
+    expectProblem(await refresh(stale({ sub: MULTI.email, roles: "U E" }), "/auth2/refresh"), 401, "unauthorized", refused);
+
+    // Before halfway nothing is issued, so nothing is checked.
+    const early = mint({ sub: "never-existed@conf.test" });
+    expect((await refresh(early)).json().token).toBe(early);
   });
 
   test("no token → 401; a bad or expired token → 401 with the verify wording", async () => {
