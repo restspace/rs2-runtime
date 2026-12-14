@@ -23,13 +23,15 @@ pub mod spec_store;
 mod template;
 mod wrapper_service;
 
+pub use apikeys::ApiKeysService;
 pub use auth::AuthService;
 pub use code::CodeService;
 pub use data::DataService;
 pub use file::FileService;
 pub use log_reader::LogReaderService;
-pub use apikeys::ApiKeysService;
-pub use mcp::{McpService, IDEMPOTENCY_META_KEY as MCP_IDEMPOTENCY_META_KEY, MCP_PROTOCOL_VERSIONS};
+pub use mcp::{
+    McpService, IDEMPOTENCY_META_KEY as MCP_IDEMPOTENCY_META_KEY, MCP_PROTOCOL_VERSIONS,
+};
 pub use message::MessageService;
 pub use oauth::OAuthService;
 pub use pipeline_service::{PipelineService, PIPELINE_PREFIX, PIPELINE_SUBTREE};

@@ -568,7 +568,13 @@ impl Tenant {
             };
             for name in service.well_known() {
                 if let Some(other) = well_known.insert(name.to_string(), base.clone()) {
-                    let shown = |b: &str| if b.is_empty() { "/".to_string() } else { b.to_string() };
+                    let shown = |b: &str| {
+                        if b.is_empty() {
+                            "/".to_string()
+                        } else {
+                            b.to_string()
+                        }
+                    };
                     return Err(RsError::bad_request(format!(
                         "mounts '{}' and '{}' both answer /.well-known/{name}; mount only one",
                         shown(&other),

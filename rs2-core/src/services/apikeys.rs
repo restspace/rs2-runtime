@@ -457,11 +457,9 @@ mod tests {
     /// record sealed on one host must verify on the other (`rs2 sync`).
     #[test]
     fn seal_matches_the_worker_host() {
-        let svc = ApiKeysService::from_config(
-            &json!({}),
-            Some(&json!({ "jwtSecret": "vector-secret" })),
-        )
-        .unwrap();
+        let svc =
+            ApiKeysService::from_config(&json!({}), Some(&json!({ "jwtSecret": "vector-secret" })))
+                .unwrap();
         let record = json!({
             "name": "ci key", "owner": "ann@example.com", "roles": "U W",
             "extra": { "tier": { "a": "é\n", "n": 2 }, "accountId": "acme" },

@@ -305,7 +305,9 @@ fn is_loopback_host(host: &str) -> bool {
 /// `host` without its port.
 fn host_name(authority: &str) -> &str {
     if authority.starts_with('[') {
-        return authority.split_once(']').map_or(authority, |(h, _)| &authority[..h.len() + 1]);
+        return authority
+            .split_once(']')
+            .map_or(authority, |(h, _)| &authority[..h.len() + 1]);
     }
     authority.split(':').next().unwrap_or(authority)
 }
@@ -317,7 +319,11 @@ fn origin_of(host: Option<&str>) -> Option<String> {
     if host.is_empty() || host.contains('/') {
         return None;
     }
-    let scheme = if is_loopback_host(host_name(&host)) { "http" } else { "https" };
+    let scheme = if is_loopback_host(host_name(&host)) {
+        "http"
+    } else {
+        "https"
+    };
     Some(format!("{scheme}://{host}"))
 }
 
@@ -346,7 +352,9 @@ fn redirect_matches(registered: &str, given: &str) -> bool {
 /// host, or an app's own scheme (`cursor://…`); never a fragment.
 fn check_redirect_uri(uri: &str) -> Result<(), String> {
     if uri.len() > MAX_URI_CHARS {
-        return Err(format!("a redirect URI is at most {MAX_URI_CHARS} characters"));
+        return Err(format!(
+            "a redirect URI is at most {MAX_URI_CHARS} characters"
+        ));
     }
     if uri.contains('#') {
         return Err("a redirect URI can't have a fragment".into());
@@ -367,14 +375,19 @@ fn check_redirect_uri(uri: &str) -> Result<(), String> {
     }
     match scheme.as_str() {
         "https" => {
-            let host = rest.strip_prefix("//").map(|r| r.split(['/', '?']).next().unwrap_or(""));
+            let host = rest
+                .strip_prefix("//")
+                .map(|r| r.split(['/', '?']).next().unwrap_or(""));
             if host.is_none_or(str::is_empty) {
                 return Err(format!("'{uri}' has no host"));
             }
             Ok(())
         }
         "http" if loopback_parts(uri).is_some() => Ok(()),
-        "http" => Err("an http redirect URI must be a loopback address (127.0.0.1, [::1] or localhost)".into()),
+        "http" => Err(
+            "an http redirect URI must be a loopback address (127.0.0.1, [::1] or localhost)"
+                .into(),
+        ),
         "javascript" | "data" | "file" | "blob" | "vbscript" | "about" | "ws" | "wss" | "ftp" => {
             Err(format!("redirect URIs can't use the '{scheme}' scheme"))
         }
@@ -394,7 +407,10 @@ fn redirect_target(uri: &str) -> String {
 }
 
 fn with_query(uri: &str, pairs: &[(&str, &str)]) -> String {
-    let q: Vec<String> = pairs.iter().map(|(k, v)| format!("{k}={}", pct(v))).collect();
+    let q: Vec<String> = pairs
+        .iter()
+        .map(|(k, v)| format!("{k}={}", pct(v)))
+        .collect();
     let sep = if uri.contains('?') { '&' } else { '?' };
     format!("{uri}{sep}{}", q.join("&"))
 }
@@ -589,7 +605,11 @@ impl OAuthService {
             redirect_uris: record
                 .get("redirectUris")
                 .and_then(|r| r.as_array())
-                .map(|a| a.iter().filter_map(|u| u.as_str().map(String::from)).collect())
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|u| u.as_str().map(String::from))
+                        .collect()
+                })
                 .unwrap_or_default(),
             verified: false,
         }))
@@ -612,9 +632,10 @@ impl OAuthService {
             None => json!({}),
         };
         let uris: Vec<String> = match body.get("redirect_uris") {
-            Some(Value::Array(a)) if !a.is_empty() && a.iter().all(Value::is_string) => {
-                a.iter().filter_map(|u| u.as_str().map(String::from)).collect()
-            }
+            Some(Value::Array(a)) if !a.is_empty() && a.iter().all(Value::is_string) => a
+                .iter()
+                .filter_map(|u| u.as_str().map(String::from))
+                .collect(),
             _ => {
                 return Ok(oauth_error(
                     &msg,
@@ -699,7 +720,11 @@ impl OAuthService {
         };
         let redirect_uri = match params.one("redirect_uri") {
             Err(e) => return page(&e),
-            Ok(Some(given)) => match client.redirect_uris.iter().find(|r| redirect_matches(r, given)) {
+            Ok(Some(given)) => match client
+                .redirect_uris
+                .iter()
+                .find(|r| redirect_matches(r, given))
+            {
                 Some(_) => given.to_string(),
                 None => return page("The app asked to return to an address it didn't register."),
             },
@@ -729,7 +754,10 @@ impl OAuthService {
             }
         };
         if response_type != Some("code") {
-            return fail("unsupported_response_type", "only response_type=code is supported");
+            return fail(
+                "unsupported_response_type",
+                "only response_type=code is supported",
+            );
         }
         let Some(challenge) = challenge else {
             return fail("invalid_request", "PKCE is required: send a code_challenge");
@@ -737,8 +765,15 @@ impl OAuthService {
         if method != Some("S256") {
             return fail("invalid_request", "code_challenge_method must be S256");
         }
-        if challenge.len() != 43 || !challenge.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
-            return fail("invalid_request", "code_challenge is not a base64url SHA-256");
+        if challenge.len() != 43
+            || !challenge
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        {
+            return fail(
+                "invalid_request",
+                "code_challenge is not a base64url SHA-256",
+            );
         }
         let mut aud = vec![];
         for r in params.all("resource") {
@@ -777,7 +812,11 @@ impl OAuthService {
         let (scheme, rest) = uri.split_once("://")?;
         let split = rest.find('/').unwrap_or(rest.len());
         let (authority, path) = rest.split_at(split);
-        let given = format!("{}://{}", scheme.to_ascii_lowercase(), authority.to_ascii_lowercase());
+        let given = format!(
+            "{}://{}",
+            scheme.to_ascii_lowercase(),
+            authority.to_ascii_lowercase()
+        );
         if given != origin {
             return None;
         }
@@ -810,7 +849,11 @@ impl OAuthService {
             aud: v
                 .get("aud")
                 .and_then(|a| a.as_array())
-                .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|x| x.as_str().map(String::from))
+                        .collect()
+                })
                 .unwrap_or_default(),
             scope: s("scope"),
         })
@@ -837,7 +880,10 @@ impl OAuthService {
         );
         let mut resp = msg.response(
             status,
-            Some(Body::from_string(doc, MediaType::new("text/html; charset=utf-8"))),
+            Some(Body::from_string(
+                doc,
+                MediaType::new("text/html; charset=utf-8"),
+            )),
         );
         // No framing (clickjacking a consent button), no scripts, no leaks.
         resp.set_header(
@@ -868,7 +914,10 @@ impl OAuthService {
         user: Option<&Principal>,
         error: Option<&str>,
     ) -> Message {
-        let mut inner = format!("<h1>Allow <b>{}</b> to use your account?</h1>", html(&client.name));
+        let mut inner = format!(
+            "<h1>Allow <b>{}</b> to use your account?</h1>",
+            html(&client.name)
+        );
         if !client.verified {
             inner.push_str(
                 "<p class=\"warn\">Unverified app: this name was chosen by the app itself. \
@@ -878,7 +927,11 @@ impl OAuthService {
         let roles = match user {
             Some(u) => {
                 let r = self.grant_roles(&u.roles, req.scope.as_deref());
-                if r.is_empty() { "none".to_string() } else { r.join(" ") }
+                if r.is_empty() {
+                    "none".to_string()
+                } else {
+                    r.join(" ")
+                }
             }
             None => "the roles you have".to_string(),
         };
@@ -931,15 +984,25 @@ impl OAuthService {
         if user.is_none() {
             if let Some(login) = &self.settings.login_page {
                 let back = format!("{}/authorize?{}", self.base, msg.url.query);
-                return Ok(redirect_to(&msg, StatusCode::FOUND, &with_query(login, &[("return", &back)])));
+                return Ok(redirect_to(
+                    &msg,
+                    StatusCode::FOUND,
+                    &with_query(login, &[("return", &back)]),
+                ));
             }
         }
         Ok(self.consent_page(&msg, &host, &client, &req, user, None))
     }
 
-    async fn authorize_post(&self, mut msg: Message, ctx: &ServiceContext) -> Result<Message, RsError> {
+    async fn authorize_post(
+        &self,
+        mut msg: Message,
+        ctx: &ServiceContext,
+    ) -> Result<Message, RsError> {
         if msg.header("sec-fetch-site") == Some("cross-site") {
-            return Err(RsError::forbidden("the consent form must be submitted from its own page"));
+            return Err(RsError::forbidden(
+                "the consent form must be submitted from its own page",
+            ));
         }
         let host = msg.header("host").unwrap_or_default().to_string();
         let Some(origin) = origin_of(Some(&host)) else {
@@ -947,7 +1010,12 @@ impl OAuthService {
         };
         let params = body_params(&mut msg, ctx).await?;
         let expired = "This sign-in request has expired. Start again from the app.";
-        let Some(req) = params.one("tx").ok().flatten().and_then(|t| self.open_tx(t)) else {
+        let Some(req) = params
+            .one("tx")
+            .ok()
+            .flatten()
+            .and_then(|t| self.open_tx(t))
+        else {
             return Ok(self.error_page(&msg, expired));
         };
         let Some(client) = self.client(ctx, &req.client_id).await? else {
@@ -975,9 +1043,16 @@ impl OAuthService {
             (Some(email), Some(password)) => {
                 let caller = (msg.tenant.clone(), msg.trace.clone(), msg.depth);
                 match self.login(ctx, caller, &email, &password).await {
-                Ok(p) => p,
+                    Ok(p) => p,
                     Err(detail) => {
-                        return Ok(self.consent_page(&msg, &host, &client, &req, None, Some(&detail)))
+                        return Ok(self.consent_page(
+                            &msg,
+                            &host,
+                            &client,
+                            &req,
+                            None,
+                            Some(&detail),
+                        ))
                     }
                 }
             }
@@ -1016,7 +1091,10 @@ impl OAuthService {
             .requester
             .as_ref()
             .ok_or_else(|| "Signing in isn't available here.".to_string())?;
-        let path = format!("{}/login", crate::router::normalize_base_path(&self.settings.login_mount));
+        let path = format!(
+            "{}/login",
+            crate::router::normalize_base_path(&self.settings.login_mount)
+        );
         let mut req = Message::request(Method::POST, &path, &tenant)
             .with_json(&json!({ "email": email, "password": password }));
         req.source = Source::Internal;
@@ -1065,7 +1143,9 @@ impl OAuthService {
             "created": now, "expires": now + CODE_SECS,
         });
         self.seal("rs2-oauth-code-v1", &id, &secret, &mut record);
-        data_of(ctx)?.put(&self.dataset("codes"), &id, record).await?;
+        data_of(ctx)?
+            .put(&self.dataset("codes"), &id, record)
+            .await?;
         Ok(format!("{CODE_PREFIX}{id}_{secret}"))
     }
 
@@ -1090,7 +1170,12 @@ impl OAuthService {
                 "unsupported_grant_type",
                 &format!("grant_type '{other}' is not supported"),
             )),
-            None => Ok(oauth_error(&msg, 400, "invalid_request", "grant_type is required")),
+            None => Ok(oauth_error(
+                &msg,
+                400,
+                "invalid_request",
+                "grant_type is required",
+            )),
         }
     }
 
@@ -1170,7 +1255,8 @@ impl OAuthService {
             "lastUsed": now,
         });
         self.seal("rs2-oauth-grant-v1", &gid, &secret, &mut grant);
-        data.put(&self.dataset("grants"), &gid, grant.clone()).await?;
+        data.put(&self.dataset("grants"), &gid, grant.clone())
+            .await?;
         Ok(self.token_response(&*msg, &gid, &secret, &grant))
     }
 
@@ -1183,7 +1269,14 @@ impl OAuthService {
         let (token, client_id) = match (params.one("refresh_token"), params.one("client_id")) {
             (Ok(Some(t)), Ok(c)) => (t, c),
             (Err(e), _) | (_, Err(e)) => return Ok(oauth_error(&*msg, 400, "invalid_request", &e)),
-            _ => return Ok(oauth_error(&*msg, 400, "invalid_request", "refresh_token is required")),
+            _ => {
+                return Ok(oauth_error(
+                    &*msg,
+                    400,
+                    "invalid_request",
+                    "refresh_token is required",
+                ))
+            }
         };
         let Some((gid, secret)) = split_token(token, REFRESH_TOKEN_PREFIX) else {
             bad!(msg, "malformed refresh token");
@@ -1200,7 +1293,10 @@ impl OAuthService {
             // A rotated token presented again: someone else may hold the
             // current one, so the grant ends (OAuth 2.1 §4.3.1).
             data.delete(&dataset, gid).await?;
-            bad!(msg, "this refresh token was already used; the grant is revoked");
+            bad!(
+                msg,
+                "this refresh token was already used; the grant is revoked"
+            );
         }
         let now = now_secs();
         if grant.get("expires").and_then(|e| e.as_u64()).unwrap_or(0) < now {
@@ -1210,7 +1306,10 @@ impl OAuthService {
         if client_id.is_some_and(|c| Some(c) != grant.get("cid").and_then(|v| v.as_str())) {
             bad!(msg, "the refresh token was issued to another client");
         }
-        let max_expires = grant.get("maxExpires").and_then(|e| e.as_u64()).unwrap_or(now);
+        let max_expires = grant
+            .get("maxExpires")
+            .and_then(|e| e.as_u64())
+            .unwrap_or(now);
         grant["expires"] = json!((now + self.settings.refresh_days * DAY_SECS).min(max_expires));
         grant["lastUsed"] = json!(now);
         let secret = random_b64(32);
@@ -1229,7 +1328,10 @@ impl OAuthService {
             "cid": grant.get("cid"), "gid": gid, "iat": now, "exp": exp,
         });
         (
-            format!("{ACCESS_TOKEN_PREFIX}{}", self.sign_blob("rs2-oauth-at-v1", &payload)),
+            format!(
+                "{ACCESS_TOKEN_PREFIX}{}",
+                self.sign_blob("rs2-oauth-at-v1", &payload)
+            ),
             exp.saturating_sub(now),
         )
     }
@@ -1252,11 +1354,18 @@ impl OAuthService {
     /// RFC 7009: always 200, whether or not the token meant anything.
     async fn revoke(&self, mut msg: Message, ctx: &ServiceContext) -> Result<Message, RsError> {
         let params = body_params(&mut msg, ctx).await.unwrap_or(Params(vec![]));
-        let token = params.one("token").ok().flatten().unwrap_or_default().to_string();
+        let token = params
+            .one("token")
+            .ok()
+            .flatten()
+            .unwrap_or_default()
+            .to_string();
         let gid = if let Some((gid, secret)) = split_token(&token, REFRESH_TOKEN_PREFIX) {
             let data = data_of(ctx)?;
             match data.get(&self.dataset("grants"), gid).await {
-                Ok(g) if self.sealed("rs2-oauth-grant-v1", gid, secret, &g) => Some(gid.to_string()),
+                Ok(g) if self.sealed("rs2-oauth-grant-v1", gid, secret, &g) => {
+                    Some(gid.to_string())
+                }
                 _ => None,
             }
         } else {
@@ -1312,7 +1421,12 @@ impl OAuthService {
         Ok(msg.ok_json(&Value::Array(grants)))
     }
 
-    async fn delete_grant(&self, msg: Message, id: &str, ctx: &ServiceContext) -> Result<Message, RsError> {
+    async fn delete_grant(
+        &self,
+        msg: Message,
+        id: &str,
+        ctx: &ServiceContext,
+    ) -> Result<Message, RsError> {
         let caller = msg
             .principal
             .clone()
@@ -1366,9 +1480,15 @@ impl OAuthService {
     fn well_known_doc(&self, msg: &Message, name: &str, rest: &[&str]) -> Result<Message, RsError> {
         let origin = origin_of(msg.header("host"))
             .ok_or_else(|| RsError::bad_request("the request has no Host"))?;
-        let path = if rest.is_empty() { String::new() } else { format!("/{}", rest.join("/")) };
+        let path = if rest.is_empty() {
+            String::new()
+        } else {
+            format!("/{}", rest.join("/"))
+        };
         match name {
-            WK_AS if path.is_empty() || path == self.base => Ok(msg.ok_json(&self.metadata(&origin))),
+            WK_AS if path.is_empty() || path == self.base => {
+                Ok(msg.ok_json(&self.metadata(&origin)))
+            }
             WK_PRM => {
                 let resource = if path.is_empty() {
                     self.resources.first()
@@ -1382,7 +1502,9 @@ impl OAuthService {
                     ))),
                 }
             }
-            _ => Err(RsError::not_found(format!("no /.well-known/{name} document for '{path}'"))),
+            _ => Err(RsError::not_found(format!(
+                "no /.well-known/{name} document for '{path}'"
+            ))),
         }
     }
 
@@ -1470,7 +1592,11 @@ impl Authenticator for OAuthService {
         let aud: Vec<String> = claims
             .get("aud")
             .and_then(|a| a.as_array())
-            .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|x| x.as_str().map(String::from))
+                    .collect()
+            })
             .unwrap_or_default();
         if !aud.iter().any(|a| under(&msg.url.path, a)) {
             return Err(RsError::unauthorized(format!(
@@ -1481,7 +1607,10 @@ impl Authenticator for OAuthService {
                     .join(", ")
             )));
         }
-        let gid = claims.get("gid").and_then(|g| g.as_str()).unwrap_or_default();
+        let gid = claims
+            .get("gid")
+            .and_then(|g| g.as_str())
+            .unwrap_or_default();
         match data_of(ctx)?.get(&self.dataset("grants"), gid).await {
             Ok(_) => {}
             Err(e) if e.status == 404 || e.status == 400 => {
@@ -1493,7 +1622,10 @@ impl Authenticator for OAuthService {
             Some(Value::Object(m)) => m.clone(),
             _ => Map::new(),
         };
-        extra.insert("clientId".into(), claims.get("cid").cloned().unwrap_or(Value::Null));
+        extra.insert(
+            "clientId".into(),
+            claims.get("cid").cloned().unwrap_or(Value::Null),
+        );
         extra.insert("grantId".into(), json!(gid));
         msg.principal = Some(Principal {
             id: claims
@@ -1511,9 +1643,7 @@ impl Authenticator for OAuthService {
     fn challenge(&self, req: &ChallengeRequest<'_>, _ctx: &ServiceContext) -> Option<String> {
         let resource = self.resources.iter().find(|r| under(req.path, r))?;
         let origin = origin_of(req.host)?;
-        let mut c = format!(
-            "Bearer resource_metadata=\"{origin}/.well-known/{WK_PRM}{resource}\""
-        );
+        let mut c = format!("Bearer resource_metadata=\"{origin}/.well-known/{WK_PRM}{resource}\"");
         if req.had_authorization {
             c.push_str(", error=\"invalid_token\"");
         }
@@ -1567,22 +1697,49 @@ mod tests {
         assert!(check_redirect_uri("https:///nohost").is_err());
         assert!(check_redirect_uri("relative/path").is_err());
 
-        assert!(redirect_matches("http://127.0.0.1:1/cb", "http://127.0.0.1:5555/cb"));
-        assert!(!redirect_matches("http://127.0.0.1/cb", "http://127.0.0.1:5555/other"));
-        assert!(!redirect_matches("http://127.0.0.1/cb", "http://localhost/cb"));
-        assert!(!redirect_matches("https://a.example/cb", "https://a.example:444/cb"));
+        assert!(redirect_matches(
+            "http://127.0.0.1:1/cb",
+            "http://127.0.0.1:5555/cb"
+        ));
+        assert!(!redirect_matches(
+            "http://127.0.0.1/cb",
+            "http://127.0.0.1:5555/other"
+        ));
+        assert!(!redirect_matches(
+            "http://127.0.0.1/cb",
+            "http://localhost/cb"
+        ));
+        assert!(!redirect_matches(
+            "https://a.example/cb",
+            "https://a.example:444/cb"
+        ));
     }
 
     #[test]
     fn origins_and_resources() {
-        assert_eq!(origin_of(Some("Example.com")).as_deref(), Some("https://example.com"));
-        assert_eq!(origin_of(Some("localhost:3100")).as_deref(), Some("http://localhost:3100"));
-        assert_eq!(origin_of(Some("[::1]:80")).as_deref(), Some("http://[::1]:80"));
+        assert_eq!(
+            origin_of(Some("Example.com")).as_deref(),
+            Some("https://example.com")
+        );
+        assert_eq!(
+            origin_of(Some("localhost:3100")).as_deref(),
+            Some("http://localhost:3100")
+        );
+        assert_eq!(
+            origin_of(Some("[::1]:80")).as_deref(),
+            Some("http://[::1]:80")
+        );
         assert_eq!(origin_of(None), None);
         let s = svc();
         let o = "https://example.com";
-        assert_eq!(s.resource_of(o, "https://example.com/mcp").as_deref(), Some("/mcp"));
-        assert_eq!(s.resource_of(o, "https://EXAMPLE.com/mcp/").as_deref(), Some("/mcp"));
+        assert_eq!(
+            s.resource_of(o, "https://example.com/mcp").as_deref(),
+            Some("/mcp")
+        );
+        assert_eq!(
+            s.resource_of(o, "https://EXAMPLE.com/mcp/").as_deref(),
+            Some("/mcp")
+        );
         assert_eq!(s.resource_of(o, "https://example.com/data"), None);
         assert_eq!(s.resource_of(o, "https://other.com/mcp"), None);
         assert_eq!(s.resource_of(o, "https://example.com/mcpx"), None);
@@ -1614,8 +1771,15 @@ mod tests {
         assert!(!s.sealed("t", "ab", "sec", &escalated));
 
         let blob = s.sign_blob("rs2-oauth-at-v1", &json!({ "sub": "ann" }));
-        assert_eq!(s.open_blob("rs2-oauth-at-v1", &blob), Some(json!({ "sub": "ann" })));
-        assert_eq!(s.open_blob("rs2-oauth-tx-v1", &blob), None, "tags separate blob kinds");
+        assert_eq!(
+            s.open_blob("rs2-oauth-at-v1", &blob),
+            Some(json!({ "sub": "ann" }))
+        );
+        assert_eq!(
+            s.open_blob("rs2-oauth-tx-v1", &blob),
+            None,
+            "tags separate blob kinds"
+        );
         let (body, sig) = blob.split_once('.').unwrap();
         let forged = format!("{}.{sig}", B64.encode(r#"{"sub":"root"}"#));
         assert_ne!(forged, format!("{body}.{sig}"));
@@ -1641,8 +1805,12 @@ mod tests {
             s.sign_blob("rs2-oauth-at-v1", &payload),
             "eyJhdWQiOlsiL21jcCJdLCJjaWQiOiJyczJjbF8wMCIsImV4cCI6MTcwMDAwMzYwMCwiZXh0cmEiOnsidGllciI6IsOpIn0sImdpZCI6IjAwZmYiLCJpYXQiOjE3MDAwMDAwMDAsInJvbGVzIjoiVSIsInN1YiI6ImFubkBleGFtcGxlLmNvbSIsInYiOjF9.zoE-DgjakOeIvXRQVig_gGkIjScIlND0NP3cO5k6UHQ"
         );
-        let mut rec = json!({ "cid": "rs2cl_00", "sub": "ann@example.com", "roles": "U", "expires": 1 });
+        let mut rec =
+            json!({ "cid": "rs2cl_00", "sub": "ann@example.com", "roles": "U", "expires": 1 });
         s.seal("rs2-oauth-grant-v1", "00ff", "s3cret", &mut rec);
-        assert_eq!(rec["seal"], json!("95-d1BFi9la1KIhaMo98oILEeTuuCiF9J7sUMiOt_as"));
+        assert_eq!(
+            rec["seal"],
+            json!("95-d1BFi9la1KIhaMo98oILEeTuuCiF9J7sUMiOt_as")
+        );
     }
 }

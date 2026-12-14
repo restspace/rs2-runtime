@@ -78,7 +78,10 @@ fn form(method: Method, path: &str, pairs: &[(&str, &str)]) -> Message {
     let enc = |s: &str| {
         percent_encoding::utf8_percent_encode(s, percent_encoding::NON_ALPHANUMERIC).to_string()
     };
-    let body: Vec<String> = pairs.iter().map(|(k, v)| format!("{k}={}", enc(v))).collect();
+    let body: Vec<String> = pairs
+        .iter()
+        .map(|(k, v)| format!("{k}={}", enc(v)))
+        .collect();
     req(method, path).with_body(Body::from_string(
         body.join("&"),
         MediaType::new("application/x-www-form-urlencoded"),
@@ -86,7 +89,12 @@ fn form(method: Method, path: &str, pairs: &[(&str, &str)]) -> Message {
 }
 
 async fn json_of(resp: &mut Message) -> Value {
-    resp.body.as_mut().expect("body").as_json(1 << 20).await.expect("json")
+    resp.body
+        .as_mut()
+        .expect("body")
+        .as_json(1 << 20)
+        .await
+        .expect("json")
 }
 
 async fn text_of(resp: &mut Message) -> String {
@@ -116,7 +124,10 @@ fn authorize_url(client_id: &str) -> String {
          &code_challenge={}&code_challenge_method=S256&state=st8&resource={}",
         percent_encoding::utf8_percent_encode(REDIRECT, percent_encoding::NON_ALPHANUMERIC),
         challenge(),
-        percent_encoding::utf8_percent_encode(&format!("{ORIGIN}/mcp"), percent_encoding::NON_ALPHANUMERIC),
+        percent_encoding::utf8_percent_encode(
+            &format!("{ORIGIN}/mcp"),
+            percent_encoding::NON_ALPHANUMERIC
+        ),
     )
 }
 
@@ -139,7 +150,10 @@ async fn consent(rt: &Runtime, client_id: &str) -> String {
     assert_eq!(page.status, Some(StatusCode::OK));
     assert_eq!(page.header("x-frame-options"), Some("DENY"));
     let html = text_of(&mut page).await;
-    assert!(html.contains("Test Agent") && html.contains("Unverified app"), "{html}");
+    assert!(
+        html.contains("Test Agent") && html.contains("Unverified app"),
+        "{html}"
+    );
     let tx = html
         .split("name=\"tx\" value=\"")
         .nth(1)
@@ -148,38 +162,66 @@ async fn consent(rt: &Runtime, client_id: &str) -> String {
         .to_string();
 
     let mut wrong = rt
-        .handle(form(Method::POST, "/oauth/authorize", &[
-            ("tx", &tx), ("email", "ann@example.com"), ("password", "nope"), ("action", "approve"),
-        ]))
+        .handle(form(
+            Method::POST,
+            "/oauth/authorize",
+            &[
+                ("tx", &tx),
+                ("email", "ann@example.com"),
+                ("password", "nope"),
+                ("action", "approve"),
+            ],
+        ))
         .await;
     assert_eq!(wrong.status, Some(StatusCode::OK));
-    assert!(text_of(&mut wrong).await.contains("Wrong email or password"));
+    assert!(text_of(&mut wrong)
+        .await
+        .contains("Wrong email or password"));
 
     let ok = rt
-        .handle(form(Method::POST, "/oauth/authorize", &[
-            ("tx", &tx), ("email", "ann@example.com"), ("password", "pw"), ("action", "approve"),
-        ]))
+        .handle(form(
+            Method::POST,
+            "/oauth/authorize",
+            &[
+                ("tx", &tx),
+                ("email", "ann@example.com"),
+                ("password", "pw"),
+                ("action", "approve"),
+            ],
+        ))
         .await;
     assert_eq!(ok.status, Some(StatusCode::SEE_OTHER));
     let location = ok.header("location").unwrap().to_string();
     assert!(location.starts_with(REDIRECT), "{location}");
     assert_eq!(query_param(&location, "state").as_deref(), Some("st8"));
-    assert_eq!(query_param(&location, "iss").as_deref(), Some("https://example.com/oauth"));
+    assert_eq!(
+        query_param(&location, "iss").as_deref(),
+        Some("https://example.com/oauth")
+    );
     query_param(&location, "code").expect("code")
 }
 
 async fn swap_code(rt: &Runtime, client_id: &str, code: &str) -> Message {
-    rt.handle(form(Method::POST, "/oauth/token", &[
-        ("grant_type", "authorization_code"), ("code", code), ("code_verifier", VERIFIER),
-        ("client_id", client_id), ("redirect_uri", REDIRECT),
-    ]))
+    rt.handle(form(
+        Method::POST,
+        "/oauth/token",
+        &[
+            ("grant_type", "authorization_code"),
+            ("code", code),
+            ("code_verifier", VERIFIER),
+            ("client_id", client_id),
+            ("redirect_uri", REDIRECT),
+        ],
+    ))
     .await
 }
 
 async fn refresh(rt: &Runtime, token: &str) -> Message {
-    rt.handle(form(Method::POST, "/oauth/token", &[
-        ("grant_type", "refresh_token"), ("refresh_token", token),
-    ]))
+    rt.handle(form(
+        Method::POST,
+        "/oauth/token",
+        &[("grant_type", "refresh_token"), ("refresh_token", token)],
+    ))
     .await
 }
 
@@ -206,19 +248,33 @@ async fn an_mcp_client_connects_end_to_end() {
     );
 
     // 2. Discovery.
-    let mut prm = rt.handle(req(Method::GET, "/.well-known/oauth-protected-resource/mcp")).await;
+    let mut prm = rt
+        .handle(req(
+            Method::GET,
+            "/.well-known/oauth-protected-resource/mcp",
+        ))
+        .await;
     assert_eq!(prm.status, Some(StatusCode::OK));
     let prm = json_of(&mut prm).await;
     assert_eq!(prm["resource"], "https://example.com/mcp");
-    assert_eq!(prm["authorization_servers"], json!(["https://example.com/oauth"]));
+    assert_eq!(
+        prm["authorization_servers"],
+        json!(["https://example.com/oauth"])
+    );
     let mut asm = rt
-        .handle(req(Method::GET, "/.well-known/oauth-authorization-server/oauth"))
+        .handle(req(
+            Method::GET,
+            "/.well-known/oauth-authorization-server/oauth",
+        ))
         .await;
     assert_eq!(asm.status, Some(StatusCode::OK));
     let asm = json_of(&mut asm).await;
     assert_eq!(asm["issuer"], "https://example.com/oauth");
     assert_eq!(asm["token_endpoint"], "https://example.com/oauth/token");
-    assert_eq!(asm["registration_endpoint"], "https://example.com/oauth/register");
+    assert_eq!(
+        asm["registration_endpoint"],
+        "https://example.com/oauth/register"
+    );
     assert_eq!(asm["code_challenge_methods_supported"], json!(["S256"]));
 
     // 3. Register, consent, swap the code.
@@ -246,7 +302,11 @@ async fn an_mcp_client_connects_end_to_end() {
     elsewhere.set_header("authorization", &format!("Bearer {access}"));
     let elsewhere = rt.handle(elsewhere).await;
     assert_eq!(elsewhere.status, Some(StatusCode::UNAUTHORIZED));
-    assert_eq!(elsewhere.header("www-authenticate"), None, "not a resource: no challenge");
+    assert_eq!(
+        elsewhere.header("www-authenticate"),
+        None,
+        "not a resource: no challenge"
+    );
 
     // 5. Refresh rotates; presenting the old token again revokes the grant.
     let mut r2 = refresh(&rt, &refresh1).await;
@@ -255,7 +315,10 @@ async fn an_mcp_client_connects_end_to_end() {
     let refresh2 = r2["refresh_token"].as_str().unwrap().to_string();
     assert_ne!(refresh2, refresh1);
     let access2 = r2["access_token"].as_str().unwrap().to_string();
-    assert_eq!(rt.handle(mcp_call(Some(&access2))).await.status, Some(StatusCode::OK));
+    assert_eq!(
+        rt.handle(mcp_call(Some(&access2))).await.status,
+        Some(StatusCode::OK)
+    );
 
     let mut reused = refresh(&rt, &refresh1).await;
     assert_eq!(reused.status, Some(StatusCode::BAD_REQUEST));
@@ -286,10 +349,15 @@ async fn grants_are_listed_and_revoked_by_their_owner() {
 
     // Logged in through `auth`, the user sees the connected app.
     let mut login = rt
-        .handle(req(Method::POST, "/auth/login")
-            .with_json(&json!({ "email": "ann@example.com", "password": "pw" })))
+        .handle(
+            req(Method::POST, "/auth/login")
+                .with_json(&json!({ "email": "ann@example.com", "password": "pw" })),
+        )
         .await;
-    let jwt = json_of(&mut login).await["token"].as_str().unwrap().to_string();
+    let jwt = json_of(&mut login).await["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
     let mut list = req(Method::GET, "/oauth/grants");
     list.set_header("authorization", &format!("Bearer {jwt}"));
     let mut list = rt.handle(list).await;
@@ -302,7 +370,10 @@ async fn grants_are_listed_and_revoked_by_their_owner() {
     // The access token can't manage grants: /oauth is not its resource.
     let mut via_token = req(Method::DELETE, &format!("/oauth/grants/{id}"));
     via_token.set_header("authorization", &format!("Bearer {access}"));
-    assert_eq!(rt.handle(via_token).await.status, Some(StatusCode::UNAUTHORIZED));
+    assert_eq!(
+        rt.handle(via_token).await.status,
+        Some(StatusCode::UNAUTHORIZED)
+    );
 
     let mut del = req(Method::DELETE, &format!("/oauth/grants/{id}"));
     del.set_header("authorization", &format!("Bearer {jwt}"));
@@ -333,22 +404,33 @@ async fn bad_requests_never_redirect_to_an_unregistered_uri() {
     assert_eq!(resp.status, Some(StatusCode::FOUND));
     let loc = resp.header("location").unwrap();
     assert!(loc.starts_with("http://127.0.0.1:9999/callback?"), "{loc}");
-    assert_eq!(query_param(loc, "error").as_deref(), Some("invalid_request"));
+    assert_eq!(
+        query_param(loc, "error").as_deref(),
+        Some("invalid_request")
+    );
 
     // A tampered consent form is refused.
     let resp = rt
-        .handle(form(Method::POST, "/oauth/authorize", &[
-            ("tx", "eyJ4IjoxfQ.forged"), ("email", "ann@example.com"), ("password", "pw"),
-            ("action", "approve"),
-        ]))
+        .handle(form(
+            Method::POST,
+            "/oauth/authorize",
+            &[
+                ("tx", "eyJ4IjoxfQ.forged"),
+                ("email", "ann@example.com"),
+                ("password", "pw"),
+                ("action", "approve"),
+            ],
+        ))
         .await;
     assert_eq!(resp.status, Some(StatusCode::BAD_REQUEST));
     assert_eq!(resp.header("location"), None);
 
     // Registration rejects a non-loopback http redirect.
     let mut bad = rt
-        .handle(req(Method::POST, "/oauth/register")
-            .with_json(&json!({ "redirect_uris": ["http://evil.example/cb"] })))
+        .handle(
+            req(Method::POST, "/oauth/register")
+                .with_json(&json!({ "redirect_uris": ["http://evil.example/cb"] })),
+        )
         .await;
     assert_eq!(bad.status, Some(StatusCode::BAD_REQUEST));
     assert_eq!(json_of(&mut bad).await["error"], "invalid_redirect_uri");
@@ -356,10 +438,16 @@ async fn bad_requests_never_redirect_to_an_unregistered_uri() {
     // The wrong verifier fails the swap.
     let code = consent(&rt, &client_id).await;
     let mut resp = rt
-        .handle(form(Method::POST, "/oauth/token", &[
-            ("grant_type", "authorization_code"), ("code", &code),
-            ("code_verifier", "x".repeat(43).as_str()), ("client_id", &client_id),
-        ]))
+        .handle(form(
+            Method::POST,
+            "/oauth/token",
+            &[
+                ("grant_type", "authorization_code"),
+                ("code", &code),
+                ("code_verifier", "x".repeat(43).as_str()),
+                ("client_id", &client_id),
+            ],
+        ))
         .await;
     assert_eq!(resp.status, Some(StatusCode::BAD_REQUEST));
     assert_eq!(json_of(&mut resp).await["error"], "invalid_grant");
@@ -373,18 +461,29 @@ async fn closed_registration_and_config_clients() {
     }))))
     .await;
     let mut asm = rt
-        .handle(req(Method::GET, "/.well-known/oauth-authorization-server/oauth"))
+        .handle(req(
+            Method::GET,
+            "/.well-known/oauth-authorization-server/oauth",
+        ))
         .await;
-    assert!(json_of(&mut asm).await.get("registration_endpoint").is_none());
+    assert!(json_of(&mut asm)
+        .await
+        .get("registration_endpoint")
+        .is_none());
     let reg = rt
-        .handle(req(Method::POST, "/oauth/register").with_json(&json!({ "redirect_uris": [REDIRECT] })))
+        .handle(
+            req(Method::POST, "/oauth/register").with_json(&json!({ "redirect_uris": [REDIRECT] })),
+        )
         .await;
     assert_eq!(reg.status, Some(StatusCode::FORBIDDEN));
 
     let mut page = rt.handle(req(Method::GET, &authorize_url("desk"))).await;
     assert_eq!(page.status, Some(StatusCode::OK));
     let html = text_of(&mut page).await;
-    assert!(html.contains("Desk App") && !html.contains("Unverified"), "{html}");
+    assert!(
+        html.contains("Desk App") && !html.contains("Unverified"),
+        "{html}"
+    );
 }
 
 #[tokio::test]
@@ -393,7 +492,12 @@ async fn without_an_oauth_mount_nothing_changes() {
     let resp = rt.handle(mcp_call(None)).await;
     assert_eq!(resp.status, Some(StatusCode::UNAUTHORIZED));
     assert_eq!(resp.header("www-authenticate"), None);
-    let wk = rt.handle(req(Method::GET, "/.well-known/oauth-protected-resource/mcp")).await;
+    let wk = rt
+        .handle(req(
+            Method::GET,
+            "/.well-known/oauth-protected-resource/mcp",
+        ))
+        .await;
     assert_eq!(wk.status, Some(StatusCode::NOT_FOUND));
     let mut fake = mcp_call(Some("rs2at_e30.c2ln"));
     fake.set_header("host", HOST);
