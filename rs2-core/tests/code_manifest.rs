@@ -2,6 +2,9 @@
 //! identity, host-side enforcement in front of the guest, and what discovery
 //! and MCP publish. The JS engine runs the guest, so most cases need `js`.
 
+// Without it the shared helpers have no callers.
+#![cfg_attr(not(feature = "js"), allow(dead_code))]
+
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;

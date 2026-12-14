@@ -1144,8 +1144,10 @@ async fn sockets_put_is_405() {
 
 #[tokio::test]
 async fn sockets_post_body_over_ws_message_bytes_is_413() {
-    let mut limits = LimitTable::default();
-    limits.ws_message_bytes = 8;
+    let limits = LimitTable {
+        ws_message_bytes: 8,
+        ..Default::default()
+    };
     let ts = two_sockets(limits).await;
     let resp = ts
         .rt
@@ -1214,8 +1216,10 @@ async fn unflagged_mount_sockets_path_reaches_the_service_itself() {
 
 #[tokio::test]
 async fn oversize_frame_closes_with_4413() {
-    let mut limits = LimitTable::default();
-    limits.ws_message_bytes = 4;
+    let limits = LimitTable {
+        ws_message_bytes: 4,
+        ..Default::default()
+    };
     let dir = tempfile::tempdir().unwrap();
     let rt = build(
         ws_config(json!({ "read": "all", "write": "all" }), json!(true)),
@@ -1237,8 +1241,10 @@ async fn oversize_frame_closes_with_4413() {
 
 #[tokio::test]
 async fn rate_breach_closes_with_4429() {
-    let mut limits = LimitTable::default();
-    limits.ws_messages_per_second = 2;
+    let limits = LimitTable {
+        ws_messages_per_second: 2,
+        ..Default::default()
+    };
     let dir = tempfile::tempdir().unwrap();
     // No pipeline authored: dispatch 404s per message, which is fine — the
     // rate check runs before dispatch.
@@ -1264,9 +1270,11 @@ async fn rate_breach_closes_with_4429() {
 
 #[tokio::test]
 async fn in_flight_breach_closes_with_4429() {
-    let mut limits = LimitTable::default();
-    limits.ws_messages_in_flight = 1;
-    limits.ws_messages_per_second = 1000;
+    let limits = LimitTable {
+        ws_messages_in_flight: 1,
+        ws_messages_per_second: 1000,
+        ..Default::default()
+    };
     let dir = tempfile::tempdir().unwrap();
     // Slow the pipeline's spec lookup so the first message's dispatch is
     // still in flight when the second frame arrives (no JS engine needed —
@@ -1319,11 +1327,13 @@ async fn expired_token_closes_with_4401_on_the_next_frame() {
 
 #[tokio::test]
 async fn limit_breaches_feed_the_breaker_then_trip_it() {
-    let mut limits = LimitTable::default();
-    limits.ws_message_bytes = 1;
-    limits.breaker_threshold = 2;
-    limits.breaker_window = Duration::from_secs(30);
-    limits.breaker_cooldown = Duration::from_secs(30);
+    let limits = LimitTable {
+        ws_message_bytes: 1,
+        breaker_threshold: 2,
+        breaker_window: Duration::from_secs(30),
+        breaker_cooldown: Duration::from_secs(30),
+        ..Default::default()
+    };
     let dir = tempfile::tempdir().unwrap();
     let rt = build(
         ws_config(json!({ "read": "all", "write": "all" }), json!(true)),
@@ -1354,8 +1364,10 @@ async fn limit_breaches_feed_the_breaker_then_trip_it() {
 
 #[tokio::test]
 async fn sockets_per_tenant_limit_503s_the_upgrade_and_session_start_enforces_it_too() {
-    let mut limits = LimitTable::default();
-    limits.ws_sockets_per_tenant = 1;
+    let limits = LimitTable {
+        ws_sockets_per_tenant: 1,
+        ..Default::default()
+    };
     let dir = tempfile::tempdir().unwrap();
     let rt = build(
         ws_config(json!({ "read": "all", "write": "all" }), json!(true)),

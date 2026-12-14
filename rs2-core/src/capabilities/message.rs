@@ -157,6 +157,9 @@ pub const MAX_RECIPIENTS: usize = 50;
 /// {"channel": "email", "to": ["a@b.com"], "subject": "Hi", "text": "…"}
 /// {"channel": "sms",   "to": "+447700900000", "text": "…"}
 /// ```
+// One short-lived value per send, never stored in bulk: boxing the email fields
+// would cost every adapter's match more than the bytes are worth.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outbound {
     Email {

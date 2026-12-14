@@ -68,16 +68,16 @@ impl CfEmailGateway {
                  through 'infra:<name>' so the token never lands in tenant config",
             )
         })?;
-        let from = match config.get("from").and_then(|v| v.as_str()) {
-            Some(email) => Some(Addr {
+        let from = config
+            .get("from")
+            .and_then(|v| v.as_str())
+            .map(|email| Addr {
                 email: email.to_string(),
                 name: config
                     .get("fromName")
                     .and_then(|v| v.as_str())
                     .map(str::to_string),
-            }),
-            None => None,
-        };
+            });
         // Overridable only so tests can point at a local stub; operators never
         // set it, and the default is the real API.
         let api_base = config

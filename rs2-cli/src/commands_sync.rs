@@ -110,7 +110,7 @@ pub fn sync(opts: Options) -> Result<(), String> {
     let loaded = config::load()?;
     let from = Side::connect(opts.from, &loaded, "source")?;
     let to = Side::connect(opts.to, &loaded, "target")?;
-    if config::origin(&from.client.host()) == config::origin(&to.client.host()) {
+    if config::origin(from.client.host()) == config::origin(to.client.host()) {
         return Err(format!(
             "--from and --to are the same server ({})",
             from.client.host()
@@ -394,16 +394,18 @@ struct Leaf {
     size: Option<u64>,
 }
 
-/// Walk `container` (ending in `/`) recursively. Returns the leaves and the
-/// containers seen, or `None` when the root itself could not be listed
-/// (`status` says why). Containers owned by a mount nested under `mount` are
+/// What a [`walk`] found: the leaves, and the containers seen.
+type Walked = (Vec<Leaf>, BTreeSet<String>);
+
+/// Walk `container` (ending in `/`) recursively. The inner `Err` is the status
+/// the root answered when it could not be listed. Containers owned by a mount nested under `mount` are
 /// left to that mount's own walk; reserved `.rs2-*` names are never entered.
 fn walk(
     client: &Client,
     container: &str,
     mount: &str,
     all_mounts: &[String],
-) -> Result<Result<(Vec<Leaf>, BTreeSet<String>), u16>, String> {
+) -> Result<Result<Walked, u16>, String> {
     let mut leaves = Vec::new();
     let mut dirs = BTreeSet::new();
     let (status, entries) = mirror::list_dir_status(client, container)?;
