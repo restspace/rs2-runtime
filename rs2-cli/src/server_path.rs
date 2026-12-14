@@ -48,6 +48,7 @@ fn is_msys_root(dir: &str) -> bool {
 mod tests {
     use super::unmangle;
 
+    #[cfg(windows)]
     fn fake_root() -> (tempfile::TempDir, String) {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().join("Git");
