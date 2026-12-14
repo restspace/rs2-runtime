@@ -15,7 +15,8 @@ import type { Message } from "../runtime/message";
 import { urlHost } from "../runtime/outbound";
 import { parseManifest, versionWith } from "../runtime/manifest";
 import { manifestOf } from "./catalogue";
-import { CODE_PREFIX, versionOf } from "./code";
+import { CODE_PREFIX, manifestPath, versionOf } from "./code";
+import { compileSchema, validateInstance } from "./schema";
 import type { DynamicWorkerEngine } from "../engines/dynamic-worker";
 import { etagVersion, pagination } from "./context";
 import type { Service, ServiceContext, TenantControl } from "./context";
@@ -43,6 +44,61 @@ function parseManifestHeader(header: string | undefined, name: string, isJs: boo
     throw RsError.badRequest(`X-RS2-Manifest declares engine '${parsed.ok.engine}' but the bundle is ${engine}`);
   }
   return value as JsonObject;
+}
+
+/// Mount-config keys the host reads for every `code:` mount (Rust
+/// `CODE_HOST_KEYS`), plus any `x-` key: not the module's own config.
+const CODE_HOST_KEYS = ["access", "caching", "retry", "schedule", "secrets", "grants", "limits", "store", "webSocket", "description"];
+
+/// Each `code:` mount whose bundle has a manifest: its own config against
+/// `configSchema`, every non-optional capability granted with its type (a
+/// grant's type is `type`, or `prefix` without one). One 400, every problem.
+async function checkCodeMounts(config: JsonObject, files: ScopedFileStore): Promise<void> {
+  const problems: string[] = [];
+  for (const mount of Array.isArray(config.mounts) ? config.mounts : []) {
+    if (!mount || typeof mount !== "object" || Array.isArray(mount)) continue;
+    const service = typeof mount.service === "string" ? mount.service : "";
+    if (!service.startsWith("code:")) continue;
+    const at = service.indexOf("@");
+    if (at < 0) continue;
+    const name = service.slice("code:".length, at);
+    const version = service.slice(at + 1);
+    let doc: Json;
+    try {
+      doc = await (await files.read(manifestPath(name, version), undefined)).asJson(1024 * 1024);
+    } catch {
+      continue;
+    }
+    const parsed = parseManifest(doc);
+    if ("err" in parsed) continue;
+    const manifest = parsed.ok;
+    const where = typeof mount.path === "string" ? mount.path : "?";
+    const cfg = mount.config && typeof mount.config === "object" && !Array.isArray(mount.config) ? mount.config : {};
+    if (manifest.configSchema !== undefined) {
+      const own: JsonObject = {};
+      for (const [k, v] of Object.entries(cfg)) {
+        if (!CODE_HOST_KEYS.includes(k) && !k.startsWith("x-")) own[k] = v;
+      }
+      let errors: Json[] = [];
+      try {
+        errors = validateInstance(compileSchema(manifest.configSchema, (d) => RsError.badRequest(d)), own);
+      } catch {
+        errors = [];
+      }
+      for (const e of errors as JsonObject[]) problems.push(`mount '${where}': config${String(e.path)}: ${String(e.message)}`);
+    }
+    const grants = cfg.grants && typeof cfg.grants === "object" && !Array.isArray(cfg.grants) ? cfg.grants : {};
+    for (const cap of manifest.capabilities.filter((c) => !c.optional)) {
+      const g = grants[cap.name];
+      if (g === undefined) {
+        problems.push(`mount '${where}': code:${name}@${version} needs a '${cap.kind}' grant named '${cap.name}'`);
+        continue;
+      }
+      const t = g && typeof g === "object" && !Array.isArray(g) && typeof g.type === "string" ? g.type : "prefix";
+      if (t !== cap.kind) problems.push(`mount '${where}': grant '${cap.name}' is '${t}', but code:${name}@${version} needs '${cap.kind}'`);
+    }
+  }
+  if (problems.length > 0) throw RsError.badRequest(problems.join("; "));
 }
 
 /// Over the bundle and its manifest when it has one (`bundle_version`).
@@ -504,6 +560,7 @@ export class ServicesService implements Service {
       const ifMatchRaw = msg.header("if-match");
       const ifMatch = ifMatchRaw !== undefined ? etagVersion(ifMatchRaw) : undefined;
       if (!restored) throw RsError.badRequest("invalid tenant config: expected an object");
+      if (ctx.files) await checkCodeMounts(restored, ctx.files);
       const version = await control.putConfig(msg.tenant, restored, ifMatch);
       const resp = msg.noContent();
       resp.setHeader("etag", `"${version}"`);

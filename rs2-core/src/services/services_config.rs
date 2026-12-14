@@ -69,6 +69,107 @@ fn parse_manifest_header(
     Ok(Some(value))
 }
 
+/// Mount-config keys the host reads for every `code:` mount, so not the
+/// module's own config: the base envelope plus the code service's grants,
+/// limits, store, socket and discovery metadata. Any `x-` key too.
+const CODE_HOST_KEYS: &[&str] = &[
+    "access",
+    "caching",
+    "retry",
+    "schedule",
+    "secrets",
+    "grants",
+    "limits",
+    "store",
+    "webSocket",
+    "description",
+];
+
+/// Before a config goes live, each `code:` mount whose bundle has a manifest
+/// is checked against it: its own config against `configSchema`, and every
+/// non-optional capability granted with the declared type (a grant's type is
+/// its `type`, or `prefix` without one — the code service's rule). One 400
+/// naming every problem.
+async fn check_code_mounts(
+    config: &serde_json::Value,
+    files: &crate::capabilities::ScopedFileStore,
+) -> Result<(), RsError> {
+    let mut problems = Vec::new();
+    let mounts = config.get("mounts").and_then(|m| m.as_array());
+    for mount in mounts.into_iter().flatten() {
+        let Some((name, version)) = mount
+            .get("service")
+            .and_then(|s| s.as_str())
+            .and_then(|s| s.strip_prefix("code:"))
+            .and_then(|s| s.split_once('@'))
+        else {
+            continue;
+        };
+        let Ok(mut body) = files
+            .read(&super::code::manifest_path(name, version), None)
+            .await
+        else {
+            continue;
+        };
+        let Ok(doc) = body.as_json(1024 * 1024).await else {
+            continue;
+        };
+        let Ok(manifest) = crate::manifest::Manifest::parse(&doc) else {
+            continue;
+        };
+        let at = mount.get("path").and_then(|p| p.as_str()).unwrap_or("?");
+        let cfg = mount
+            .get("config")
+            .cloned()
+            .unwrap_or(serde_json::json!({}));
+
+        if let Some(schema) = &manifest.config_schema {
+            let own: serde_json::Map<String, serde_json::Value> = cfg
+                .as_object()
+                .map(|o| {
+                    o.iter()
+                        .filter(|(k, _)| {
+                            !CODE_HOST_KEYS.contains(&k.as_str()) && !k.starts_with("x-")
+                        })
+                        .map(|(k, v)| (k.clone(), v.clone()))
+                        .collect()
+                })
+                .unwrap_or_default();
+            if let Ok(v) = jsonschema::validator_for(schema) {
+                for e in v.iter_errors(&serde_json::Value::Object(own)) {
+                    let path = e.instance_path.to_string();
+                    problems.push(format!("mount '{at}': config{path}: {e}"));
+                }
+            }
+        }
+        let grants = cfg.get("grants").and_then(|g| g.as_object());
+        for cap in manifest.capabilities.iter().filter(|c| !c.optional) {
+            let granted = grants.and_then(|g| g.get(&cap.name)).map(|g| {
+                g.get("type")
+                    .and_then(|t| t.as_str())
+                    .unwrap_or("prefix")
+                    .to_string()
+            });
+            match granted {
+                None => problems.push(format!(
+                    "mount '{at}': code:{name}@{version} needs a '{}' grant named '{}'",
+                    cap.kind, cap.name
+                )),
+                Some(t) if t != cap.kind => problems.push(format!(
+                    "mount '{at}': grant '{}' is '{t}', but code:{name}@{version} needs '{}'",
+                    cap.name, cap.kind
+                )),
+                Some(_) => {}
+            }
+        }
+    }
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        Err(RsError::bad_request(problems.join("; ")))
+    }
+}
+
 /// A bundle's content-addressed version: over the bundle and its manifest
 /// when it has one, so the ref pins the contract the host enforces.
 fn bundle_version(bytes: &[u8], manifest: Option<&serde_json::Value>) -> String {
@@ -858,6 +959,9 @@ impl Service for ServicesService {
                 // a GET → edit → PUT round trip never destroys a secret.
                 let (current, _) = control.raw_config(&msg.tenant).await.unwrap_or_default();
                 restore_secrets(&mut body, &current)?;
+                if let Some(files) = ctx.files.as_ref() {
+                    check_code_mounts(&body, files).await?;
+                }
                 let if_match = msg
                     .header("if-match")
                     .map(|v| super::etag_version(v).to_string());

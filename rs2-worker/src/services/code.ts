@@ -18,6 +18,9 @@ import { CachePolicy, CorsPolicy } from "../runtime/wrapper";
 import { sanitizedStoreRoot } from "../capabilities/types";
 import { imagesGrantConfig, imagesGrantTarget } from "../capabilities/images";
 import { hostMatches, urlHost } from "../runtime/outbound";
+import { ROUTE_HEADER, allowedMethods, parseManifest, routeHeaderValue, routeOf } from "../runtime/manifest";
+import type { Manifest } from "../runtime/manifest";
+import { compileSchema, validateInstance } from "./schema";
 import { FileService } from "./file";
 import type { Service, ServiceContext } from "./context";
 
@@ -41,10 +44,24 @@ export function codePathJs(name: string, version: string): string {
   return `${CODE_PREFIX}/${name}/${version}.js`;
 }
 
+/// The manifest sidecar's path beside a deployed bundle.
+export function manifestPath(name: string, version: string): string {
+  return `${CODE_PREFIX}/${name}/${version}.manifest.json`;
+}
+
+/// 422 with the `errors` array the wrapper and data store use.
+function checkBody(schema: Json, value: Json, what: string): void {
+  const v = compileSchema(schema, (d) => RsError.contractViolation(`deployed manifest schema: ${d}`));
+  const errors = validateInstance(v, value);
+  if (errors.length > 0) throw RsError.validationFailed(`request body does not conform to ${what}`, errors);
+}
+
 export class CodeService implements Service {
   /// The deployed bundle source, loaded once per built instance (the
   /// analogue of Rust's `OnceCell<LoadedCode>`).
   private loaded: Promise<string> | undefined;
+  /// The deployed manifest (`null`: deployed without one), loaded once.
+  private manifest: Promise<Manifest | null> | undefined;
 
   private constructor(
     readonly name: string,
@@ -177,8 +194,80 @@ export class CodeService implements Service {
     return grants;
   }
 
+  /// The deployed manifest, read from its sidecar on first use.
+  async loadManifest(ctx: ServiceContext): Promise<Manifest | null> {
+    if (this.manifest) return this.manifest;
+    const files = ctx.files;
+    const load = (async (): Promise<Manifest | null> => {
+      if (!files) return null;
+      let doc: Json;
+      try {
+        doc = await (await files.read(manifestPath(this.name, this.version), undefined)).asJson(1024 * 1024);
+      } catch (e) {
+        if (e instanceof RsError && e.status === 404) return null;
+        throw e;
+      }
+      const parsed = parseManifest(doc);
+      if ("err" in parsed) throw RsError.contractViolation(`deployed manifest is invalid: ${parsed.err.join("; ")}`);
+      return parsed.ok;
+    })();
+    this.manifest = load;
+    load.catch(() => {
+      this.manifest = undefined;
+    });
+    return load;
+  }
+
+  /// The host's checks in front of the guest (`code-manifest.md` §C; Rust
+  /// `CodeService::enforce`). Returns an early response, or undefined.
+  private async enforce(msg: Message, ctx: ServiceContext): Promise<Message | undefined> {
+    const manifest = await this.loadManifest(ctx);
+    if (!manifest) return undefined;
+    const path = msg.url.servicePath;
+    const hit = routeOf(manifest, path);
+    if (!hit) {
+      if (manifest.strict) {
+        throw RsError.notFound(`'${path}' is not a path of code:${this.name}@${this.version} (its manifest is strict)`);
+      }
+      return undefined;
+    }
+    msg.setHeader(ROUTE_HEADER, routeHeaderValue(hit));
+    const route = hit.route;
+    const method = msg.method;
+    const readBody = async (): Promise<Json> => (msg.body ? msg.body.asJson(ctx.limits.materializedBodyBytes) : null);
+
+    if (!route.store) {
+      const lookup = method === "HEAD" ? "GET" : method;
+      const op = route.operations.find((o) => o.method === lookup);
+      if (!op) {
+        const allow = (allowedMethods(route) ?? []).join(", ");
+        const resp = msg.errorResponse(
+          new RsError(405, "bad_request", "Method Not Allowed", `${route.template} takes ${allow}`),
+        );
+        resp.setHeader("allow", allow);
+        return resp;
+      }
+      if (op.doc.inputSchema !== undefined) {
+        checkBody(op.doc.inputSchema, await readBody(), `the inputSchema of ${method} ${route.template}`);
+      }
+      return undefined;
+    }
+    // A store node validates whole-record writes to a child: not the
+    // container, not a directory, not its schema document.
+    if (route.store.schema.kind === "static") {
+      const depth = (p: string): number => p.split("/").filter((x) => x !== "").length;
+      const isChild = !path.endsWith("/") && !path.endsWith("/.schema.json") && depth(path) > depth(route.template);
+      if (isChild && (method === "PUT" || method === "POST")) {
+        checkBody(route.store.schema.schema, await readBody(), `the schema of the store at ${route.template}`);
+      }
+    }
+    return undefined;
+  }
+
   async handle(msg: Message, ctx: ServiceContext): Promise<Message> {
     const source = await this.loadSource(ctx);
+    const early = await this.enforce(msg, ctx);
+    if (early) return early;
     const engine = this.engine;
     if (!engine) {
       throw RsError.engineUnavailable(

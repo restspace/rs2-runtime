@@ -9,7 +9,7 @@ import { resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
 import { PACKAGE_ROOT, type Rs2Client, type Rs2Response } from "./src/client.ts";
-import { Seed } from "./src/seed.ts";
+import { baseConfig, Seed } from "./src/seed.ts";
 
 function status(res: Rs2Response, want: number, msg: string): void {
   expect(res.status, `${msg}: ${res.describe()}`).toBe(want);
@@ -124,5 +124,74 @@ describe("code manifest", () => {
     status(res, 400, "the wrong engine");
     res = await deploy("orders", ECHO, undefined, "{nope");
     status(res, 400, "not JSON");
+  });
+
+  /** Deploy with `manifest` and mount at `/m`; the `PUT /services/raw` response. */
+  async function mount(manifest: any, mountConfig: unknown): Promise<Rs2Response> {
+    const res = await deploy(manifest.name, ECHO, manifest);
+    status(res, 201, "deploy");
+    const config = baseConfig();
+    config.mounts.push({ path: "/m", service: res.json().ref, config: mountConfig as any });
+    return seed.tryPutConfig(config);
+  }
+
+  const granted = () => ({ access: "open", currency: "GBP", grants: { ledger: { prefix: "/data/ledger" } } });
+
+  test("[enforce] the host checks the manifest before the guest", async () => {
+    status(await mount(ORDERS, granted()), 204, "mount");
+    try {
+      const anon = seed.anon;
+      let res = await anon.post("/m/orders/a%20b/refund", { json: { amount: 5 } });
+      status(res, 200, "a matched endpoint reaches the guest");
+      expect(JSON.parse(res.json().route)).toEqual({ template: "/orders/{id}/refund", params: { id: "a b" } });
+
+      res = await anon.post("/m/orders/o1/refund", { json: { amount: "lots" } });
+      status(res, 422, "inputSchema failure");
+      // Hosts differ in how many ancestor errors they add; the leaf is common.
+      expect(((res.problem() as any).errors as any[]).map((e) => e.path)).toContain("/amount");
+
+      res = await anon.get("/m/orders/o1/refund");
+      status(res, 405, "an undeclared verb");
+      expect(res.headers.get("allow")).toBe("POST, OPTIONS");
+
+      res = await anon.put("/m/orders/o1", { json: { note: "no total" } });
+      status(res, 422, "a store child write without the required field");
+      res = await anon.put("/m/orders/o1", { json: { total: 3 } });
+      status(res, 200, "a valid store child write");
+      for (const [method, path] of [["PATCH", "/m/orders/o1"], ["GET", "/m/orders/"], ["POST", "/m/orders/"]] as const) {
+        res = await anon.request(method, path, method === "GET" ? {} : { json: { note: "x" } });
+        status(res, 200, `${method} ${path} is not validated`);
+      }
+
+      res = await anon.get("/m/elsewhere");
+      status(res, 200, "an undescribed path passes through");
+      expect(res.json().route).toBeNull();
+    } finally {
+      await seed.putConfig(baseConfig());
+    }
+  });
+
+  test("[enforce] a strict manifest 404s undescribed paths", async () => {
+    status(await mount({ ...ORDERS, strict: true }, granted()), 204, "mount");
+    try {
+      status(await seed.anon.get("/m/elsewhere"), 404, "undescribed under strict");
+      status(await seed.anon.get("/m/stats"), 200, "described");
+    } finally {
+      await seed.putConfig(baseConfig());
+    }
+  });
+
+  test("[config] the mount config is checked against the manifest", async () => {
+    let res = await mount(ORDERS, { access: "open" });
+    status(res, 400, "missing required grant");
+    expect(String(res.problem().detail)).toContain("needs a 'prefix' grant named 'ledger'");
+
+    res = await mount(ORDERS, { access: "open", grants: { ledger: { type: "httpOut", hosts: ["x.example"] } } });
+    status(res, 400, "grant of the wrong type");
+    expect(String(res.problem().detail)).toContain("grant 'ledger' is 'httpOut'");
+
+    res = await mount(ORDERS, { ...granted(), currency: 5 });
+    status(res, 400, "configSchema failure");
+    expect(String(res.problem().detail)).toContain("config/currency");
   });
 });

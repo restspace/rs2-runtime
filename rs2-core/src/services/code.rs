@@ -78,6 +78,74 @@ pub struct CodeService {
     #[cfg_attr(not(any(feature = "wasm", feature = "js")), allow(dead_code))]
     state: Arc<tokio::sync::RwLock<HashMap<String, Vec<u8>>>>,
     code: tokio::sync::OnceCell<LoadedCode>,
+    /// The deployed manifest, compiled once (`None`: deployed without one).
+    manifest: tokio::sync::OnceCell<Option<Arc<CompiledManifest>>>,
+}
+
+/// A manifest with its validators built: what the host enforces in front of
+/// the guest (`docs/agents/code-manifest.md` §C).
+pub struct CompiledManifest {
+    pub manifest: crate::manifest::Manifest,
+    /// `(template, method)` → the endpoint's `inputSchema`.
+    inputs: HashMap<(String, String), jsonschema::Validator>,
+    /// Store-node template → its static `schema`.
+    stores: HashMap<String, jsonschema::Validator>,
+}
+
+impl CompiledManifest {
+    pub fn compile(doc: &serde_json::Value) -> Result<Self, RsError> {
+        let manifest = crate::manifest::Manifest::parse(doc).map_err(|p| {
+            RsError::contract_violation(format!("deployed manifest is invalid: {}", p.join("; ")))
+        })?;
+        let compile = |s: &serde_json::Value| {
+            jsonschema::validator_for(s)
+                .map_err(|e| RsError::contract_violation(format!("deployed manifest schema: {e}")))
+        };
+        let mut inputs = HashMap::new();
+        let mut stores = HashMap::new();
+        for route in &manifest.routes {
+            if let Some(node) = route.store() {
+                if let crate::manifest::NodeSchema::Static(s) = &node.schema {
+                    stores.insert(route.template.clone(), compile(s)?);
+                }
+            }
+            for op in route.operations() {
+                if let Some(s) = op.doc.get("inputSchema") {
+                    inputs.insert((route.template.clone(), op.method.clone()), compile(s)?);
+                }
+            }
+        }
+        Ok(CompiledManifest {
+            manifest,
+            inputs,
+            stores,
+        })
+    }
+}
+
+/// The manifest sidecar's path beside a deployed bundle.
+pub fn manifest_path(name: &str, version: &str) -> String {
+    format!("{CODE_PREFIX}/{name}/{version}.manifest.json")
+}
+
+/// 422 with the problem+json `errors` array the wrapper and data store use.
+fn validation_errors(
+    validator: &jsonschema::Validator,
+    value: &serde_json::Value,
+    what: &str,
+) -> Result<(), RsError> {
+    let errors: Vec<serde_json::Value> = validator
+        .iter_errors(value)
+        .map(|e| serde_json::json!({ "path": e.instance_path.to_string(), "message": e.to_string() }))
+        .collect();
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(RsError::validation_failed(
+            format!("request body does not conform to {what}"),
+            serde_json::Value::Array(errors),
+        ))
+    }
 }
 
 impl CodeService {
@@ -105,7 +173,106 @@ impl CodeService {
             js_engine: crate::engines::js::JsEngine::new(),
             state: Arc::new(tokio::sync::RwLock::new(HashMap::new())),
             code: tokio::sync::OnceCell::new(),
+            manifest: tokio::sync::OnceCell::new(),
         })
+    }
+
+    /// The deployed manifest, read from its sidecar and compiled on first use.
+    pub async fn load_manifest(
+        &self,
+        ctx: &ServiceContext,
+    ) -> Result<Option<Arc<CompiledManifest>>, RsError> {
+        self.manifest
+            .get_or_try_init(|| async {
+                let Some(files) = ctx.files.as_ref() else {
+                    return Ok(None);
+                };
+                let Ok(mut body) = files
+                    .read(&manifest_path(&self.name, &self.version), None)
+                    .await
+                else {
+                    return Ok(None);
+                };
+                let doc = body.as_json(1024 * 1024).await?;
+                Ok(Some(Arc::new(CompiledManifest::compile(&doc)?)))
+            })
+            .await
+            .cloned()
+    }
+
+    /// The host's checks in front of the guest (`code-manifest.md` §C):
+    /// stamps the matched route, answers 405 for an undeclared verb on an
+    /// endpoint, 404 for an unmatched path under `strict`, and 422 for a
+    /// body that fails the declared schema. `Some` is an early response.
+    async fn enforce(
+        &self,
+        msg: &mut Message,
+        ctx: &ServiceContext,
+    ) -> Result<Option<Message>, RsError> {
+        let Some(compiled) = self.load_manifest(ctx).await? else {
+            return Ok(None);
+        };
+        let path = msg.url.service_path.clone();
+        let Some(hit) = compiled.manifest.route(&path) else {
+            if compiled.manifest.strict {
+                return Err(RsError::not_found(format!(
+                    "'{path}' is not a path of code:{}@{} (its manifest is strict)",
+                    self.name, self.version
+                )));
+            }
+            return Ok(None);
+        };
+        msg.set_header(crate::manifest::ROUTE_HEADER, &hit.header_value());
+        let template = hit.route.template.clone();
+        let method = msg.method.as_str().to_string();
+
+        if hit.route.store().is_none() {
+            let lookup = if method == "HEAD" {
+                "GET"
+            } else {
+                method.as_str()
+            };
+            if hit.route.operation(lookup).is_none() {
+                let allow = hit.route.allowed_methods().unwrap_or_default().join(", ");
+                let mut resp = msg.error_response(&RsError::new(
+                    405,
+                    crate::error::codes::BAD_REQUEST,
+                    "Method Not Allowed",
+                    format!("{template} takes {allow}"),
+                ));
+                resp.set_header("allow", &allow);
+                return Ok(Some(resp));
+            }
+            if let Some(v) = compiled.inputs.get(&(template.clone(), lookup.to_string())) {
+                let value = match msg.body.as_mut() {
+                    Some(b) => b.as_json(ctx.limits.materialized_body_bytes).await?,
+                    None => serde_json::Value::Null,
+                };
+                validation_errors(
+                    v,
+                    &value,
+                    &format!("the inputSchema of {method} {template}"),
+                )?;
+            }
+            return Ok(None);
+        }
+
+        // A store node validates whole-record writes to a child: not the
+        // container itself, not a directory, not its schema document.
+        if let Some(v) = compiled.stores.get(&template) {
+            let depth = |p: &str| p.split('/').filter(|s| !s.is_empty()).count();
+            let is_child = !path.ends_with('/')
+                && !path.ends_with("/.schema.json")
+                && depth(&path) > depth(&template);
+            if is_child && matches!(msg.method.as_str(), "PUT" | "POST") {
+                let value = match msg.body.as_mut() {
+                    Some(b) => b.as_json(ctx.limits.materialized_body_bytes).await?,
+                    None => serde_json::Value::Null,
+                };
+                validation_errors(v, &value, &format!("the schema of the store at {template}"))?;
+            }
+        }
+        Ok(None)
     }
 
     async fn load_code(&self, ctx: &ServiceContext) -> Result<&LoadedCode, RsError> {
@@ -405,6 +572,9 @@ async fn resolve_body_ref(
 impl Service for CodeService {
     async fn handle(&self, mut msg: Message, ctx: &ServiceContext) -> Result<Message, RsError> {
         let code = self.load_code(ctx).await?;
+        if let Some(early) = self.enforce(&mut msg, ctx).await? {
+            return Ok(early);
+        }
         let base = if msg.url.base_path.is_empty() {
             "/".to_string()
         } else {
